@@ -7,7 +7,7 @@
 | 层级 | 技术选型 | 核心用途 |
 | :--- | :--- | :--- |
 | **后端与工作流** | `Python 3.11+` · `FastAPI` · `Uvicorn` · `Pydantic v2` | REST API、严格数据契约校验、异步上传与状态机编排 |
-| **文档与多模态解析** | `PyMuPDF (pymupdf)` · `Pillow` · `ReportLab` | PDF 词块坐标（BBox）提取、页面光栅渲染、合成测试单据生成 |
+| **文档与离线 OCR 解析** | `PyMuPDF (pymupdf)` · `RapidOCR (PaddleOCR ONNX)` · `Pillow` · `ReportLab` | 电子 PDF 词块坐标（BBox）提取、纯图像/扫描件离线 OCR 识别与真实像素 BBox 生成、合成单据生成 |
 | **视觉模型路由（VLM）** | `httpx` · `Ollama Vision API` (`qwen2.5vl`) · `OpenAI-Compatible VLM` | 低置信度字段 / 纯扫描件分层路由、JSON Schema 强约束、本地代理隔离（`trust_env=False`）与超时优雅降级 |
 | **工具协议与外部集成** | `MCP v2 SDK (MCPServer)` | 标准 `stdio` MCP Server，封装 ERP/MES 查询与带 `idempotency_key` 的幂等回写工具 |
 | **存储与事务一致性** | `SQLite (WAL 模式)` · `BEGIN IMMEDIATE` · 乐观锁 `version` | 持久化工作流断点恢复、审计轨迹原子落库、并发/过期页面审批防重 |
@@ -18,9 +18,12 @@
 
 ```mermaid
 flowchart LR
-  A["PDF / PNG / JPG 单据"] --> B["PyMuPDF 版面坐标解析"]
-  B -->|"高置信度 >= 0.85"| D["结构化字段 + 归一化 BBox"]
-  B -->|"低置信度 / 扫描件"| C["分层 VLM 路由 (Ollama / OpenAI)"]
+  A["PDF / PNG / JPG 单据"] --> B{"是否含文本层?"}
+  B -->|"电子 PDF"| B1["Layer 1: PyMuPDF 版面词块坐标"]
+  B -->|"扫描件 / 图片"| B2["Layer 2: RapidOCR (PaddleOCR ONNX) 离线 OCR"]
+  B1 --> D["结构化字段 + 真实归一化 BBox"]
+  B2 --> D
+  D -->|"低置信度 < 0.85"| C["Layer 3: VLM 分层兜底 (Ollama / OpenAI)"]
   C -->|"JSON Schema + 降级保护"| D
   D --> E["MCP 查询主数据 (ERP PO / MES Spec)"]
   E --> F["确定性规则引擎 (算术/公差/AQL/对账)"]

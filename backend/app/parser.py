@@ -11,6 +11,7 @@ import pymupdf as fitz
 from PIL import Image
 
 from app.models import BBox, DocumentType, ExtractedField, LineItem, ParseMetadata
+from app.ocr import run_ocr_on_png
 from app.vlm import VlmConfig, extract_fields_with_vlm
 
 SUPPORTED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -22,6 +23,7 @@ class TextLineBox:
     text: str
     bbox: BBox
     words: list[tuple[str, BBox]]
+    ocr_confidence: float | None = None
 
 
 INVOICE_FIELD_SPECS: list[tuple[str, str, str]] = [
@@ -127,12 +129,14 @@ def _value_bbox_from_line(line: TextLineBox) -> BBox:
     return line.bbox
 
 
-def _estimate_confidence(raw_value: str, line_text: str) -> float:
+def _estimate_confidence(raw_value: str, line: TextLineBox) -> float:
     val = raw_value.strip()
     if not val or val.upper() in {"N/A", "TBD", "PENDING", "MISSING", "?"}:
         return 0.42
-    if "[BLUR]" in line_text.upper() or "?" in val or "~" in val:
+    if "[BLUR]" in line.text.upper() or "?" in val or "~" in val:
         return 0.68
+    if line.ocr_confidence is not None:
+        return round(min(0.99, max(0.0, line.ocr_confidence)), 4)
     return 0.96
 
 
@@ -159,6 +163,7 @@ def parse_pdf_document(
     doc_type_hint: DocumentType | None = None,
     vlm_config: VlmConfig | None = None,
     vlm_transport: httpx.BaseTransport | None = None,
+    enable_ocr: bool = True,
 ) -> tuple[DocumentType, list[ExtractedField], list[LineItem], ParseMetadata]:
     t0 = time.perf_counter()
     path = Path(pdf_path)
@@ -179,6 +184,23 @@ def parse_pdf_document(
         finally:
             doc.close()
 
+    # Layer 2: If uploaded image or scanned PDF with no text layer, run local RapidOCR (ONNX)
+    used_ocr = False
+    if not lines and enable_ocr:
+        png_for_ocr = render_pdf_page_png(path, page_num=1, zoom=2.0)
+        ocr_lines = run_ocr_on_png(png_for_ocr, page_num=1)
+        lines = [
+            TextLineBox(
+                page=ol.page,
+                text=ol.text,
+                bbox=ol.bbox,
+                words=ol.words,
+                ocr_confidence=ol.confidence,
+            )
+            for ol in ocr_lines
+        ]
+        used_ocr = True
+
     doc_type = detect_document_type(lines, doc_type_hint)
     specs = (
         INVOICE_FIELD_SPECS
@@ -186,6 +208,7 @@ def parse_pdf_document(
         else IQC_FIELD_SPECS
     )
 
+    base_source = "rapidocr_onnx" if used_ocr else "layout_parser"
     fields: list[ExtractedField] = []
     vlm_routed_fields: list[str] = []
     vlm_targets: list[tuple[str, str]] = []
@@ -198,7 +221,7 @@ def parse_pdf_document(
             if m:
                 raw_val = m.group(1).strip()
                 clean_val = re.sub(r"\s*\[BLUR\]\s*", "", raw_val, flags=re.IGNORECASE).strip()
-                conf = _estimate_confidence(raw_val, line.text)
+                conf = _estimate_confidence(raw_val, line)
                 bbox = _value_bbox_from_line(line)
                 if conf < 0.85:
                     vlm_routed_fields.append(key)
@@ -209,7 +232,7 @@ def parse_pdf_document(
                     value=clean_val,
                     confidence=conf,
                     bbox=bbox,
-                    source="layout_parser",
+                    source=base_source,
                 )
                 break
         if matched_field is None:
@@ -220,7 +243,7 @@ def parse_pdf_document(
                     value="",
                     confidence=0.0,
                     bbox=None,
-                    source="layout_parser",
+                    source=base_source,
                 )
             )
             vlm_routed_fields.append(key)
@@ -228,9 +251,15 @@ def parse_pdf_document(
         else:
             fields.append(matched_field)
 
+    # Layer 3: Optional tiered VLM fallback only for low-confidence or missing fields
     cfg = vlm_config or VlmConfig.from_env()
     vlm_tokens = 0
-    parser_mode = "image_scan_no_vlm" if (is_image or not lines) else "layout_deterministic"
+    if used_ocr:
+        parser_mode = "rapidocr_onnx"
+    elif is_image or not lines:
+        parser_mode = "image_scan_no_ocr"
+    else:
+        parser_mode = "layout_deterministic"
 
     if vlm_targets and cfg.enabled:
         png_bytes = render_pdf_page_png(path, page_num=1, zoom=1.5)
@@ -242,7 +271,8 @@ def parse_pdf_document(
         )
         if vlm_res.ok:
             vlm_tokens = vlm_res.tokens_used
-            parser_mode = f"tiered_layout_plus_vlm({cfg.provider})"
+            prefix = "tiered_ocr_plus_vlm" if used_ocr else "tiered_layout_plus_vlm"
+            parser_mode = f"{prefix}({cfg.provider})"
             for f in fields:
                 if f.key in vlm_res.values:
                     f.original_value = f.original_value or (f.value or None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pymupdf as fitz
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
@@ -368,10 +369,49 @@ def generate_all() -> None:
             }
         )
 
+    # Generate 2 rasterized pure-PNG scanned documents (no PDF text layer) for real RapidOCR demo & eval
+    scan_pairs = [
+        (
+            "cb_inv_clean_01",
+            "cb_inv_scan_ocr_06",
+            "CB-06 Scanned PNG Invoice (RapidOCR)",
+            "cb_inv_scan_ocr_06.png",
+            "Pure raster PNG scan (no text layer); parsed offline via RapidOCR ONNX + BBox.",
+        ),
+        (
+            "mfg_iqc_tolerance_02",
+            "mfg_iqc_scan_ocr_06",
+            "MFG-06 Scanned PNG IQC Out-of-Spec (RapidOCR)",
+            "mfg_iqc_scan_ocr_06.png",
+            "Pure raster PNG scan with 45.28mm out-of-tolerance defect caught via RapidOCR.",
+        ),
+    ]
+    by_id = {m["id"]: m for m in manifest}
+    for src_id, new_id, title, png_name, desc in scan_pairs:
+        src = by_id[src_id]
+        doc = fitz.open(str(FIXTURES_DIR / src["filename"]))
+        try:
+            pix = doc[0].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+            (FIXTURES_DIR / png_name).write_bytes(pix.tobytes("png"))
+        finally:
+            doc.close()
+        manifest.append(
+            {
+                "id": new_id,
+                "title": title,
+                "doc_type": src["doc_type"],
+                "filename": png_name,
+                "expected_decision": src["expected_decision"],
+                "expected_anomaly": src["expected_anomaly"],
+                "description": desc,
+                "ground_truth": src["ground_truth"],
+            }
+        )
+
     (FIXTURES_DIR / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    print(f"Generated {len(manifest)} PDF fixtures in {FIXTURES_DIR}")
+    print(f"Generated {len(manifest)} fixtures (10 PDFs + 2 scanned PNGs) in {FIXTURES_DIR}")
 
 
 if __name__ == "__main__":

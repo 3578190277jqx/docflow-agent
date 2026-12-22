@@ -185,21 +185,37 @@ def test_vlm_tiered_routing_ollama_and_timeout_fallback() -> None:
     assert hs_fail.confidence < 0.85
 
 
-def test_scanned_image_document_ingests_safely_into_hitl(
+def test_scanned_image_document_uses_rapidocr_and_extracts_real_bboxes(
     engine: DocFlowEngine, tmp_path: Path
 ) -> None:
     from app.parser import render_pdf_page_png
 
-    # Rasterize a PDF into a pure PNG image (no text layer)
-    png_bytes = render_pdf_page_png(FIXTURES_DIR / "cb_inv_clean_01.pdf", page_num=1, zoom=1.0)
+    # 1. Rasterize a clean cross-border invoice into a pure PNG image (no text layer)
+    png_bytes = render_pdf_page_png(FIXTURES_DIR / "cb_inv_clean_01.pdf", page_num=1, zoom=2.0)
     img_path = tmp_path / "scanned_invoice.png"
     img_path.write_bytes(png_bytes)
 
     run = engine.ingest_and_process(
         img_path, "scanned_invoice.png", DocumentType.CROSSBORDER_INVOICE
     )
-    # Without VLM enabled, a pure scanned image must never auto-approve; it interrupts for HITL
-    assert run.status == WorkflowStatus.AWAITING_APPROVAL
-    assert run.parse_meta.parser_mode == "image_scan_no_vlm"
-    assert any(i.code == "MISSING_FIELD" for i in run.issues)
+    assert run.parse_meta.parser_mode == "rapidocr_onnx"
+    fmap = {f.key: f for f in run.fields}
+    assert fmap["invoice_no"].value == "INV-2026-9001"
+    assert fmap["po_number"].value == "PO-2026-8801"
+    assert fmap["total_amount"].value == "9250.00"
+    assert fmap["invoice_no"].source == "rapidocr_onnx"
+    assert fmap["invoice_no"].bbox is not None
+    assert 0.0 <= fmap["invoice_no"].bbox.x0 < fmap["invoice_no"].bbox.x1 <= 1.0
+
+    # 2. Rasterize an out-of-tolerance manufacturing IQC report into PNG and verify rule catch
+    iqc_png = render_pdf_page_png(FIXTURES_DIR / "mfg_iqc_tolerance_02.pdf", page_num=1, zoom=2.0)
+    iqc_path = tmp_path / "scanned_iqc.png"
+    iqc_path.write_bytes(iqc_png)
+
+    iqc_run = engine.ingest_and_process(
+        iqc_path, "scanned_iqc.png", DocumentType.MANUFACTURING_IQC
+    )
+    assert iqc_run.parse_meta.parser_mode == "rapidocr_onnx"
+    assert iqc_run.status == WorkflowStatus.AWAITING_APPROVAL
+    assert any(i.code == "TOLERANCE_OUT_OF_SPEC" for i in iqc_run.issues)
 
