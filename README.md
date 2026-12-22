@@ -1,6 +1,33 @@
 # DocFlow-Agent — 多模态单据解析与自动化审批工作流引擎
 
-面向 **跨境电商供应链单据** 与 **制造业 IQC 来料质检** 双场景的 AI 应用工程系统：将非结构化 PDF 单据解析为带**归一化坐标框（Bounding Box）溯源**的结构化字段，结合**确定性业务规则校验**、**持久化人工审批（HITL + 乐观锁）**、**标准 MCP Server 工具接入**以及**量化 Eval Benchmark**，完整隔离模型不确定性与核心业务写操作。
+面向 **跨境电商供应链单据** 与 **制造业 IQC 来料质检** 双场景的 AI 应用工程系统：将非结构化 PDF/图像单据解析为带**归一化坐标框（Bounding Box）溯源**的结构化字段，结合**确定性业务规则校验**、**持久化人工审批（HITL + 乐观锁）**、**标准 MCP Server 工具接入**以及**量化 Eval Benchmark**，完整隔离模型不确定性与核心业务写操作。
+
+## 技术栈（Tech Stack）
+
+| 层级 | 技术选型 | 核心用途 |
+| :--- | :--- | :--- |
+| **后端与工作流** | `Python 3.11+` · `FastAPI` · `Uvicorn` · `Pydantic v2` | REST API、严格数据契约校验、异步上传与状态机编排 |
+| **文档与多模态解析** | `PyMuPDF (pymupdf)` · `Pillow` · `ReportLab` | PDF 词块坐标（BBox）提取、页面光栅渲染、合成测试单据生成 |
+| **视觉模型路由（VLM）** | `httpx` · `Ollama Vision API` (`qwen2.5vl`) · `OpenAI-Compatible VLM` | 低置信度字段 / 纯扫描件分层路由、JSON Schema 强约束、本地代理隔离（`trust_env=False`）与超时优雅降级 |
+| **工具协议与外部集成** | `MCP v2 SDK (MCPServer)` | 标准 `stdio` MCP Server，封装 ERP/MES 查询与带 `idempotency_key` 的幂等回写工具 |
+| **存储与事务一致性** | `SQLite (WAL 模式)` · `BEGIN IMMEDIATE` · 乐观锁 `version` | 持久化工作流断点恢复、审计轨迹原子落库、并发/过期页面审批防重 |
+| **前端工作台** | `React 19` · `TypeScript` · `Vite` · `SVG BBox Overlay` · `Lucide` | 左右分栏审核台、字段/异常与原图坐标框双向联动高亮、字段人工修正、MCP 轨迹与 Eval 面板 |
+| **测试与评测** | `Pytest` · `httpx.MockTransport` · 自研 `Eval Benchmark` | 端到端单测、Mock VLM 路由/超时降级测试、Field Exact Match / Anomaly Recall / P95 / Token 节省量化报告 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+  A["PDF / PNG / JPG 单据"] --> B["PyMuPDF 版面坐标解析"]
+  B -->|"高置信度 >= 0.85"| D["结构化字段 + 归一化 BBox"]
+  B -->|"低置信度 / 扫描件"| C["分层 VLM 路由 (Ollama / OpenAI)"]
+  C -->|"JSON Schema + 降级保护"| D
+  D --> E["MCP 查询主数据 (ERP PO / MES Spec)"]
+  E --> F["确定性规则引擎 (算术/公差/AQL/对账)"]
+  F -->|"无异常"| G["MCP 幂等回写 ERP/MES"]
+  F -->|"有异常 / 低置信度"| H["SQLite WAL 持久化挂起 (HITL)"]
+  H -->|"人工修正 + 乐观锁 vN 审批"| F
+```
 
 ## 核心亮点
 
