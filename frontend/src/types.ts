@@ -1,0 +1,105 @@
+export type DocumentType = "crossborder_invoice" | "manufacturing_iqc";
+
+export interface BBox {
+  page: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface ExtractedField {
+  key: string;
+  label: string;
+  value: string;
+  confidence: number;
+  bbox: BBox | null;
+  source: string;
+  original_value?: string | null;
+}
+
+export interface ValidationIssue {
+  code: string;
+  severity: "info" | "warning" | "error";
+  message: string;
+  field_keys: string[];
+  expected?: string | null;
+  actual?: string | null;
+}
+
+export interface McpCallRecord {
+  id: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  result: Record<string, unknown>;
+  latency_ms: number;
+  idempotent_replay: boolean;
+  created_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  run_id: string;
+  version: number;
+  event_type: string;
+  actor: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ParseMetadata {
+  page_count: number;
+  page_width: number;
+  page_height: number;
+  parser_mode: string;
+  vlm_routed_fields: string[];
+  parse_latency_ms: number;
+  estimated_tokens: number;
+}
+
+export interface WorkflowRun {
+  run_id: string;
+  doc_type: DocumentType;
+  filename: string;
+  status: string;
+  version: number;
+  requires_human_approval: boolean;
+  approval_reason?: string | null;
+  fields: ExtractedField[];
+  issues: ValidationIssue[];
+  parse_meta: ParseMetadata;
+  mcp_calls: McpCallRecord[];
+  audit_events: AuditEvent[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FixtureItem {
+  id: string;
+  title: string;
+  doc_type: DocumentType;
+  filename: string;
+  expected_decision: string;
+  description: string;
+}
+
+export interface EvalReport {
+  available: boolean;
+  total_documents?: number;
+  field_exact_match?: number;
+  anomaly_recall?: number;
+  false_positive_rate?: number;
+  p95_latency_ms?: number;
+  tiered_avg_tokens?: number;
+  full_vlm_baseline_tokens?: number;
+  token_savings_pct?: number;
+  cases?: Array<{
+    id: string;
+    doc_type: string;
+    field_accuracy: number;
+    expected_anomaly: boolean;
+    detected_anomaly: boolean;
+    issue_codes: string[];
+    latency_ms: number;
+  }>;
+}
