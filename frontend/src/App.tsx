@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Cpu,
   Database as DbIcon,
+  Download,
   FileText,
   Gauge,
   GitCompare,
@@ -17,6 +18,7 @@ import {
   Moon,
   Play,
   RotateCcw,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
@@ -24,6 +26,7 @@ import {
   Terminal,
   Upload,
   Wrench,
+  X,
   XCircle,
 } from "lucide-react";
 import { DocumentStage } from "./components/DocumentStage";
@@ -170,6 +173,7 @@ export default function App() {
   const [fxMode, setFxMode] = useState<FxMode>("vivid");
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
   const [filterType, setFilterType] = useState<"all" | DocumentType>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [zoom, setZoom] = useState<number>(1.0);
   const [fixtures, setFixtures] = useState<FixtureItem[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
@@ -222,15 +226,29 @@ export default function App() {
     [runs, selectedRunId]
   );
 
-  const filteredFixtures = useMemo(
-    () => (filterType === "all" ? fixtures : fixtures.filter((f) => f.doc_type === filterType)),
-    [fixtures, filterType]
-  );
+  const filteredFixtures = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return fixtures.filter((f) => {
+      if (filterType !== "all" && f.doc_type !== filterType) return false;
+      if (!q) return true;
+      const loc = localizeFixture(f, lang);
+      return [f.id, f.title, f.filename, loc.title, loc.description].some((val) =>
+        val.toLowerCase().includes(q)
+      );
+    });
+  }, [fixtures, filterType, searchQuery, lang]);
 
-  const filteredRuns = useMemo(
-    () => (filterType === "all" ? runs : runs.filter((r) => r.doc_type === filterType)),
-    [runs, filterType]
-  );
+  const filteredRuns = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return runs.filter((r) => {
+      if (filterType !== "all" && r.doc_type !== filterType) return false;
+      if (!q) return true;
+      const issueCodes = r.issues.map((i) => i.code);
+      return [r.filename, r.run_id, r.status, ...issueCodes].some((val) =>
+        val.toLowerCase().includes(q)
+      );
+    });
+  }, [runs, filterType, searchQuery]);
 
   const issueFieldSet = useMemo(() => {
     const s = new Set<string>();
@@ -492,6 +510,18 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [filteredRuns, selectedRun, busy, fieldEdits, reviewComment, lang]);
+
+  function handleExport(format: "json" | "csv") {
+    if (!selectedRun) return;
+    const url = `${API_BASE}/api/runs/${selectedRun.run_id}/export?format=${format}`;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `docflow_${selectedRun.run_id}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    pushToast(t.exportDone, "ok");
+  }
 
   function focusFields(keys: string[]) {
     setHighlightedKeys(keys);
@@ -1126,6 +1156,28 @@ export default function App() {
         <main className="workspace">
           {/* Left Sidebar */}
           <aside className="sidebar">
+            <div className="sidebar-search-wrap">
+              <div className="sidebar-search">
+                <Search size={13} className="sidebar-search-icon" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  aria-label={t.searchPlaceholder}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="sidebar-search-clear"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="pane-header">
               <span>{t.demoFixtures} ({filteredFixtures.length})</span>
               <Cpu size={13} color="var(--accent)" />
@@ -1342,6 +1394,23 @@ export default function App() {
                           <div>{verdict.text}</div>
                         </div>
                       )}
+
+                      <div className="export-bar">
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleExport("json")}
+                        >
+                          <Download size={12} /> {t.exportJson}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleExport("csv")}
+                        >
+                          <Download size={12} /> {t.exportCsv}
+                        </button>
+                      </div>
 
                       {selectedRun.status === "awaiting_approval" && (
                         <div className="section-card glow-card highlight-warn" onMouseMove={trackGlow}>

@@ -318,6 +318,10 @@ export const UI = {
     scReset: "重置画布缩放与位置",
     scClose: "关闭浮窗 / 弹窗",
     forceApproveConfirm: "当前单据仍存在未修正的异常项，确定强制通过并同步至业务系统吗？",
+    searchPlaceholder: "搜索样本或记录...",
+    exportJson: "导出 JSON",
+    exportCsv: "导出 CSV",
+    exportDone: "已导出核验报告",
   },
   en: {
     appTag: "STUDIO",
@@ -425,5 +429,9 @@ export const UI = {
     scReset: "Reset zoom & pan",
     scClose: "Close popover / modal",
     forceApproveConfirm: "This document still has unresolved ERROR issues without edits. Force approve and dispatch via MCP anyway?",
+    searchPlaceholder: "Search fixtures or runs...",
+    exportJson: "Export JSON",
+    exportCsv: "Export CSV",
+    exportDone: "Exported verification report",
   },
 } as const;

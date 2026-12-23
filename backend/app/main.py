@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
+import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +25,8 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 FIXTURES_DIR = BASE_DIR / "fixtures"
 EVAL_REPORT_PATH = DATA_DIR / "eval_report.json"
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
+ALLOWED_UPLOAD_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+_SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -34,13 +39,35 @@ app = FastAPI(
     description="Multimodal document extraction (PyMuPDF + RapidOCR + VLM), deterministic validation, durable HITL approval, and MCP integration.",
 )
 
+_raw_origins = os.getenv(
+    "DOCFLOW_CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+)
+_cors_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _safe_upload_path(filename: str) -> tuple[Path, str]:
+    base = Path(filename).name
+    ext = Path(base).suffix.lower()
+    if ext not in ALLOWED_UPLOAD_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF and image files (PNG/JPG/WEBP) are supported.",
+        )
+    safe_stem = _SAFE_STEM_RE.sub("_", Path(base).stem).strip("._")[:80] or "document"
+    upload_root = UPLOAD_DIR.resolve()
+    dest = (upload_root / f"{uuid.uuid4().hex[:8]}_{safe_stem}{ext}").resolve()
+    if not dest.is_relative_to(upload_root):
+        raise HTTPException(status_code=400, detail="Invalid upload filename.")
+    return dest, f"{safe_stem}{ext}"
 
 
 @app.middleware("http")
@@ -122,23 +149,22 @@ async def ingest_document_stream(
     file: UploadFile = File(...),
     doc_type: DocumentType | None = Form(default=None),
 ) -> StreamingResponse:
-    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
-    if not file.filename or Path(file.filename).suffix.lower() not in allowed_ext:
+    if not file.filename:
         raise HTTPException(
             status_code=400, detail="Only PDF and image files (PNG/JPG/WEBP) are supported."
         )
+    dest, safe_name = _safe_upload_path(file.filename)
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds 15MB limit.")
-    dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
     dest.write_bytes(content)
     return StreamingResponse(
         _sse_stream(
             engine.ingest_and_process_stream(
                 pdf_path=dest,
-                filename=file.filename,
+                filename=safe_name,
                 doc_type_hint=doc_type,
                 pacing_delay_s=0.16,
             )
@@ -153,19 +179,18 @@ async def ingest_document(
     file: UploadFile = File(...),
     doc_type: DocumentType | None = Form(default=None),
 ) -> WorkflowRun:
-    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
-    if not file.filename or Path(file.filename).suffix.lower() not in allowed_ext:
+    if not file.filename:
         raise HTTPException(
             status_code=400, detail="Only PDF and image files (PNG/JPG/WEBP) are supported."
         )
+    dest, safe_name = _safe_upload_path(file.filename)
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds 15MB limit.")
-    dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
     dest.write_bytes(content)
-    return engine.ingest_and_process(pdf_path=dest, filename=file.filename, doc_type_hint=doc_type)
+    return engine.ingest_and_process(pdf_path=dest, filename=safe_name, doc_type_hint=doc_type)
 
 
 @app.post("/api/documents/ingest/batch")
@@ -174,14 +199,15 @@ async def ingest_documents_batch(
     doc_type: DocumentType | None = Form(default=None),
 ) -> dict:
     """Ingest up to multiple PDFs/images concurrently using ThreadPoolExecutor(max_workers=4)."""
-    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
     staged: list[tuple[Path, str]] = []
     errors: list[dict[str, str]] = []
 
     for f in files:
         fname = f.filename or "unnamed"
-        if Path(fname).suffix.lower() not in allowed_ext:
-            errors.append({"filename": fname, "error": "Unsupported file extension."})
+        try:
+            dest, safe_name = _safe_upload_path(fname)
+        except HTTPException:
+            errors.append({"filename": fname, "error": "Unsupported file extension or invalid filename."})
             continue
         content = await f.read()
         if not content:
@@ -190,9 +216,8 @@ async def ingest_documents_batch(
         if len(content) > MAX_UPLOAD_BYTES:
             errors.append({"filename": fname, "error": "File exceeds 15MB limit."})
             continue
-        dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(fname).name}"
         dest.write_bytes(content)
-        staged.append((dest, fname))
+        staged.append((dest, safe_name))
 
     def _run_one(item: tuple[Path, str]) -> WorkflowRun:
         path_obj, orig_name = item
@@ -251,14 +276,84 @@ def get_run(run_id: str) -> WorkflowRun:
 
 @app.get("/api/runs/{run_id}/pages/{page_num}")
 def get_run_page_image(run_id: str, page_num: int = 1) -> Response:
+    if page_num < 1:
+        raise HTTPException(status_code=400, detail="page_num must be >= 1")
     try:
-        _, pdf_path = db.get_run(run_id)
+        run, pdf_path = db.get_run(run_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if page_num > run.parse_meta.page_count:
+        raise HTTPException(status_code=404, detail=f"Page {page_num} out of range")
     if not Path(pdf_path).exists():
         raise HTTPException(status_code=404, detail="Underlying PDF file no longer exists.")
-    png_bytes = render_pdf_page_png(pdf_path, page_num=page_num, zoom=2.0)
+    try:
+        png_bytes = render_pdf_page_png(pdf_path, page_num=page_num, zoom=2.0)
+    except (IndexError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=f"Page {page_num} out of range") from exc
     return Response(content=png_bytes, media_type="image/png")
+
+
+@app.get("/api/runs/{run_id}/export")
+def export_run(run_id: str, format: str = "json") -> Response:
+    try:
+        run, _ = db.get_run(run_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    fmt = format.strip().lower()
+    if fmt == "json":
+        payload = json.dumps(run.model_dump(mode="json"), ensure_ascii=False, indent=2)
+        return Response(
+            content=payload,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="docflow_{run_id}.json"'},
+        )
+    if fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["section", "key_or_row", "label", "value", "confidence", "status", "note"])
+        for f in run.fields:
+            note = f"source={f.source}"
+            if f.original_value is not None:
+                note += f"; original={f.original_value}"
+            writer.writerow(
+                ["field", f.key, f.label, f.value, f"{f.confidence:.4f}", run.status.value, note]
+            )
+        for item in run.line_items:
+            if item.measured_value is not None or item.spec_min is not None or item.spec_max is not None:
+                val = f"measured={item.measured_value}; spec=[{item.spec_min}, {item.spec_max}]"
+            else:
+                val = f"qty={item.quantity}; unit_price={item.unit_price}; line_total={item.line_total}"
+            writer.writerow(
+                [
+                    "line_item",
+                    str(item.line_no),
+                    f"{item.sku_or_item} {item.description}".strip(),
+                    val,
+                    "",
+                    item.status,
+                    item.note or "",
+                ]
+            )
+        for issue in run.issues:
+            writer.writerow(
+                [
+                    "issue",
+                    issue.code,
+                    issue.severity.value,
+                    issue.message,
+                    "",
+                    issue.severity.value,
+                    ", ".join(issue.field_keys),
+                ]
+            )
+        csv_text = "\ufeff" + buf.getvalue()
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="docflow_{run_id}.csv"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported export format. Use 'json' or 'csv'.")
 
 
 @app.post("/api/runs/{run_id}/review", response_model=WorkflowRun)

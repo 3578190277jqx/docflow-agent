@@ -446,5 +446,60 @@ def test_analytics_summary_aggregates_runs_and_issue_breakdown(tmp_path: Path) -
     assert len(summary["recent_notifications"]) == 1
 
 
+def test_export_run_json_and_csv(tmp_path: Path) -> None:
+    import json
+
+    client = _setup_isolated_app(tmp_path)
+    ingest = client.post("/api/fixtures/cb_inv_multiline_07/ingest")
+    assert ingest.status_code == 200
+    run_id = ingest.json()["run_id"]
+
+    # JSON export
+    res_json = client.get(f"/api/runs/{run_id}/export?format=json")
+    assert res_json.status_code == 200
+    assert "attachment" in res_json.headers.get("content-disposition", "")
+    assert f"docflow_{run_id}.json" in res_json.headers.get("content-disposition", "")
+    parsed = json.loads(res_json.text)
+    assert parsed["run_id"] == run_id
+    assert len(parsed["line_items"]) == 3
+
+    # CSV export with UTF-8 BOM
+    res_csv = client.get(f"/api/runs/{run_id}/export?format=csv")
+    assert res_csv.status_code == 200
+    assert "attachment" in res_csv.headers.get("content-disposition", "")
+    assert res_csv.text.startswith("\ufeff")
+    assert "field," in res_csv.text
+    assert "line_item," in res_csv.text
+    assert "issue," in res_csv.text
+
+    # Unsupported format
+    res_bad = client.get(f"/api/runs/{run_id}/export?format=xml")
+    assert res_bad.status_code == 400
+
+
+def test_upload_filename_sanitization_and_page_bounds(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+    png_bytes = (FIXTURES_DIR / "cb_inv_scan_ocr_06.png").read_bytes()
+
+    resp = client.post(
+        "/api/documents/ingest",
+        files={"file": ("../../evil<>name.png", png_bytes, "image/png")},
+        data={"doc_type": "crossborder_invoice"},
+    )
+    assert resp.status_code == 200
+    run = resp.json()
+    assert ".." not in run["filename"]
+    assert "<" not in run["filename"]
+    assert ">" not in run["filename"]
+    assert run["filename"].endswith(".png")
+    run_id = run["run_id"]
+    _, stored_path = main_mod.db.get_run(run_id)
+    assert Path(stored_path).resolve().is_relative_to(main_mod.UPLOAD_DIR.resolve())
+
+    # Page bounds checks
+    assert client.get(f"/api/runs/{run_id}/pages/0").status_code == 400
+    assert client.get(f"/api/runs/{run_id}/pages/99").status_code == 404
+
+
 
 
