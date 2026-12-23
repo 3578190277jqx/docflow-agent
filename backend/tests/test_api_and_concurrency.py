@@ -572,5 +572,72 @@ def test_master_data_upsert_and_revalidate_unregistered_part(tmp_path: Path) -> 
     assert any(po["po_number"] == "PO-2026-9999" for po in all_erp)
 
 
+def test_export_run_markdown_with_provenance(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+    ingest = client.post("/api/fixtures/cb_inv_multiline_07/ingest")
+    assert ingest.status_code == 200
+    run_id = ingest.json()["run_id"]
+
+    res_md = client.get(f"/api/runs/{run_id}/export?format=md")
+    assert res_md.status_code == 200
+    assert "text/markdown" in res_md.headers.get("content-type", "")
+    assert f"docflow_{run_id}.md" in res_md.headers.get("content-disposition", "")
+    text = res_md.text
+    assert f"run_id: {run_id}" in text
+    assert "<!-- provenance:" in text
+    assert "## Line Items" in text
+    assert "## Deterministic Validation Issues" in text
+
+
+def test_vlm_connection_test_endpoint_and_policy_byok(tmp_path: Path) -> None:
+    import httpx
+    from app.vlm import VlmConfig, test_vlm_connection
+
+    client = _setup_isolated_app(tmp_path)
+
+    # 1. Disabled VLM probe via HTTP
+    res_off = client.post("/api/vlm/test", json={"provider": "none"})
+    assert res_off.status_code == 200
+    assert res_off.json()["ok"] is False
+
+    # 2. Ollama /api/tags mock transport probe
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen2.5vl:7b"}]})
+        return httpx.Response(404)
+
+    probe = test_vlm_connection(
+        VlmConfig(
+            provider="ollama",
+            base_url="http://127.0.0.1:11434",
+            model="qwen2.5vl:7b",
+            api_key="",
+        ),
+        transport=httpx.MockTransport(_mock_handler),
+    )
+    assert probe["ok"] is True
+    assert "qwen2.5vl:7b" in probe["models"]
+
+    # 3. Persist BYOK VLM settings inside policy
+    put_res = client.put(
+        "/api/policy",
+        json={
+            "confidence_threshold": 0.85,
+            "price_tolerance": 0.01,
+            "auto_dispatch_clean": True,
+            "webhook_channel": "feishu",
+            "notify_on_hitl": True,
+            "vlm_provider": "ollama",
+            "vlm_base_url": "http://127.0.0.1:11434",
+            "vlm_model": "qwen2.5vl:7b",
+        },
+    )
+    assert put_res.status_code == 200
+    saved = client.get("/api/policy").json()
+    assert saved["vlm_provider"] == "ollama"
+    assert saved["vlm_base_url"] == "http://127.0.0.1:11434"
+    assert saved["vlm_model"] == "qwen2.5vl:7b"
+
+
 
 

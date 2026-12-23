@@ -33,6 +33,7 @@ from app.models import (
 )
 from app.parser import parse_pdf_document
 from app.rules import validate_document
+from app.vlm import VlmConfig
 
 
 class DocFlowState(TypedDict, total=False):
@@ -40,6 +41,7 @@ class DocFlowState(TypedDict, total=False):
     pdf_path: str
     filename: str
     doc_type_hint: DocumentType | None
+    vlm_config: VlmConfig | None
     auto_dispatch_clean: bool
     confidence_threshold: float
     price_tolerance: float
@@ -99,7 +101,9 @@ def build_docflow_graph(
         t0 = state["t0"]
         start_ms = _rel_ms(t0)
         doc_type, fields, line_items, parse_meta = parse_pdf_document(
-            state["pdf_path"], state.get("doc_type_hint")
+            state["pdf_path"],
+            state.get("doc_type_hint"),
+            vlm_config=state.get("vlm_config"),
         )
         ev = AuditEvent(
             id=f"ev_{uuid.uuid4().hex[:10]}",

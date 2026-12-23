@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from pathlib import Path
@@ -21,6 +22,7 @@ from app.models import (
     utc_now_iso,
 )
 from app.rules import validate_document
+from app.vlm import VlmConfig
 
 
 class DocFlowEngine:
@@ -62,11 +64,27 @@ class DocFlowEngine:
         policy = self.db.get_policy()
         run_id = f"run_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
+        vlm_cfg: VlmConfig | None = None
+        if policy.vlm_provider == "ollama":
+            vlm_cfg = VlmConfig(
+                provider="ollama",
+                base_url=(policy.vlm_base_url or "http://127.0.0.1:11434").rstrip("/"),
+                model=policy.vlm_model or "qwen2.5vl:7b",
+                api_key="",
+            )
+        elif policy.vlm_provider == "openai_compat":
+            vlm_cfg = VlmConfig(
+                provider="openai_compat",
+                base_url=(policy.vlm_base_url or "https://api.openai.com/v1").rstrip("/"),
+                model=policy.vlm_model or "gpt-4o-mini",
+                api_key=os.getenv("DOCFLOW_VLM_API_KEY", "").strip(),
+            )
         initial_state: DocFlowState = {
             "run_id": run_id,
             "pdf_path": str(pdf_path),
             "filename": filename,
             "doc_type_hint": doc_type_hint,
+            "vlm_config": vlm_cfg,
             "auto_dispatch_clean": (
                 policy.auto_dispatch_clean if auto_dispatch_clean is None else auto_dispatch_clean
             ),

@@ -59,9 +59,10 @@ flowchart LR
    - 审核员可在前端修正提取字段并重新触发确定性校验；审批接口强制校验版本号 `version`，杜绝旧页面重复审批与并发竞态。
 7. **标准 MCP Server、检索导出、安全加固与量化 Eval Benchmark**
    - 基于 MCP v2 SDK (`MCPServer`) 封装 `erp_get_order`, `erp_sync_invoice`, `mes_get_spec`, `mes_dispatch_iqc` 标准工具，写操作带 `idempotency_key` 幂等保障。
-   - **侧栏实时搜索过滤 & 结构化导出**：支持按文件名、ID、状态、异常码与中英文标题实时筛选；一键导出 **JSON** 或带 UTF-8 BOM（兼容 Excel 中文）的 **CSV** 核验报告（`GET /api/runs/{id}/export?format=json|csv`）。
+   - **侧栏实时搜索过滤 & 结构化导出**：支持按文件名、ID、状态、异常码与中英文标题实时筛选；一键导出 **JSON**、带 UTF-8 BOM（兼容 Excel 中文）的 **CSV**，以及参考 **Docling / LandingAI ADE** 的 **RAG-ready Markdown + `__provenance__` 坐标锚点**（`GET /api/runs/{id}/export?format=json|csv|md`）。
+   - **BYOK 视觉模型热切换与快速键盘审单**：参考 **Docpulse-AI** 与 **LandingAI** 审单台模式，`策略` 抽屉支持运行时切换 `关闭 (仅 OCR) / Ollama 本地 / OpenAI 兼容` 并一键探测连通性（`POST /api/vlm/test`，API Key 仅用于探测不落盘）；工作台支持 **`N` / `P`** 快捷键逐个跳转定位异常/低置信度字段并自动翻页高亮原图 BBox。
    - **安全加固**：支持 `DOCFLOW_CORS_ORIGINS` 可配置跨域（避免 `*` 与凭据冲突）、上传文件名清洗与 `UPLOAD_DIR` 路径防穿越校验、以及分页渲染页码边界检查（越界返回 `400` / `404`）。
-   - **14 份混合单据 Eval Benchmark**（见 `docs/EVAL_REPORT.md`）：Field Exact Match **99.32%**、Anomaly Recall **100.0%**、False Positive Rate **0.0%**、Token 节省 **99.5%**，配套 **23 项自动化测试**（`pytest` 全覆盖）。
+   - **14 份混合单据 Eval Benchmark**（见 `docs/EVAL_REPORT.md`）：Field Exact Match **99.32%**、Anomaly Recall **100.0%**、False Positive Rate **0.0%**、Token 节省 **99.5%**，配套 **25 项自动化测试**（`pytest` 全覆盖）。
 
 ## 快速启动
 

@@ -143,6 +143,9 @@ export interface PolicyConfig {
   auto_dispatch_clean: boolean;
   webhook_channel: "feishu" | "dingtalk" | "slack";
   notify_on_hitl: boolean;
+  vlm_provider?: "none" | "ollama" | "openai_compat";
+  vlm_base_url?: string;
+  vlm_model?: string;
 }
 
 export interface NotificationRecord {

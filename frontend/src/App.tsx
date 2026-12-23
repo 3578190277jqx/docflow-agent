@@ -227,7 +227,12 @@ export default function App() {
     auto_dispatch_clean: true,
     webhook_channel: "feishu",
     notify_on_hitl: true,
+    vlm_provider: "none",
+    vlm_base_url: "",
+    vlm_model: "",
   });
+  const [activeIssueIdx, setActiveIssueIdx] = useState(0);
+  const [vlmTesting, setVlmTesting] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
 
@@ -278,6 +283,29 @@ export default function App() {
     }
     return s;
   }, [selectedRun]);
+
+  const issueFieldList = useMemo(() => {
+    if (!selectedRun) return [] as string[];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const issue of selectedRun.issues) {
+      for (const k of issue.field_keys) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          list.push(k);
+        }
+      }
+    }
+    if (list.length === 0) {
+      for (const f of selectedRun.fields) {
+        if (f.confidence < policy.confidence_threshold && !seen.has(f.key)) {
+          seen.add(f.key);
+          list.push(f.key);
+        }
+      }
+    }
+    return list;
+  }, [selectedRun, policy.confidence_threshold]);
 
   const fieldMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -524,13 +552,59 @@ export default function App() {
         handleReview("approve");
       } else if ((e.key === "r" || e.key === "R") && selectedRun?.status === "awaiting_approval" && !busy) {
         handleReview("reject");
+      } else if ((e.key === "n" || e.key === "N") && issueFieldList.length > 0) {
+        e.preventDefault();
+        jumpToIssueField(1);
+      } else if ((e.key === "p" || e.key === "P") && issueFieldList.length > 0) {
+        e.preventDefault();
+        jumpToIssueField(-1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filteredRuns, selectedRun, busy, fieldEdits, reviewComment, lang]);
+  }, [filteredRuns, selectedRun, busy, fieldEdits, reviewComment, lang, issueFieldList, activeIssueIdx, currentPage]);
 
-  function handleExport(format: "json" | "csv") {
+  function jumpToIssueField(delta: number) {
+    if (issueFieldList.length === 0) return;
+    const len = issueFieldList.length;
+    const base = activeIssueIdx % len;
+    const nextIdx = (base + delta + len) % len;
+    setActiveIssueIdx(nextIdx);
+    const key = issueFieldList[nextIdx];
+    focusFields([key]);
+  }
+
+  async function handleTestVlm() {
+    setVlmTesting(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/vlm/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: policy.vlm_provider ?? "none",
+          base_url: policy.vlm_base_url ?? "",
+          model: policy.vlm_model ?? "",
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        pushToast(
+          lang === "zh"
+            ? `VLM 连通正常 (${data.latency_ms}ms)`
+            : `VLM connected (${data.latency_ms}ms)`,
+          "ok"
+        );
+      } else {
+        pushToast(data.error || data.message || (lang === "zh" ? "VLM 未启用或连接失败" : "VLM unreachable"), "warn");
+      }
+    } catch (err) {
+      pushToast(String(err), "err");
+    } finally {
+      setVlmTesting(false);
+    }
+  }
+
+  function handleExport(format: "json" | "csv" | "md") {
     if (!selectedRun) return;
     const url = `${API_BASE}/api/runs/${selectedRun.run_id}/export?format=${format}`;
     const link = document.createElement("a");
@@ -1490,7 +1564,19 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="export-bar">
+                      <div className="export-bar" style={{ flexWrap: "wrap" }}>
+                        {issueFieldList.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ marginRight: "auto" }}
+                            onClick={() => jumpToIssueField(1)}
+                            title="N / P"
+                          >
+                            <AlertTriangle size={12} color="var(--warn)" />{" "}
+                            {t.nextIssueBtn} ({(activeIssueIdx % issueFieldList.length) + 1}/{issueFieldList.length})
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn"
@@ -1504,6 +1590,13 @@ export default function App() {
                           onClick={() => handleExport("csv")}
                         >
                           <Download size={12} /> {t.exportCsv}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleExport("md")}
+                        >
+                          <Download size={12} /> {t.exportMd}
                         </button>
                       </div>
 
@@ -2106,6 +2199,50 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="policy-group">
+                <div className="policy-label">
+                  <span>{t.policyVlmTitle}</span>
+                </div>
+                <div className="seg-group" style={{ width: "100%", marginBottom: 8 }}>
+                  {(["none", "ollama", "openai_compat"] as const).map((prov) => (
+                    <button
+                      key={prov}
+                      type="button"
+                      className={`seg-btn ${(policy.vlm_provider ?? "none") === prov ? "active" : ""}`}
+                      style={{ flex: 1 }}
+                      onClick={() => setPolicy((p) => ({ ...p, vlm_provider: prov }))}
+                    >
+                      {prov === "none" ? t.vlmOff : prov === "ollama" ? t.vlmOllama : t.vlmOpenai}
+                    </button>
+                  ))}
+                </div>
+                {(policy.vlm_provider ?? "none") !== "none" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 }}>
+                    <input
+                      className="field-input"
+                      placeholder={policy.vlm_provider === "ollama" ? "http://127.0.0.1:11434" : "https://api.openai.com/v1"}
+                      value={policy.vlm_base_url ?? ""}
+                      onChange={(e) => setPolicy((p) => ({ ...p, vlm_base_url: e.target.value }))}
+                    />
+                    <input
+                      className="field-input"
+                      placeholder={policy.vlm_provider === "ollama" ? "qwen2.5vl:7b" : "gpt-4o-mini"}
+                      value={policy.vlm_model ?? ""}
+                      onChange={(e) => setPolicy((p) => ({ ...p, vlm_model: e.target.value }))}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ width: "100%", justifyContent: "center" }}
+                  disabled={vlmTesting}
+                  onClick={handleTestVlm}
+                >
+                  {vlmTesting ? "..." : t.vlmTestBtn}
+                </button>
+              </div>
+
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: "auto" }}>
                 <button
                   className="btn btn-primary"
@@ -2421,6 +2558,10 @@ export default function App() {
               <div className="shortcut-row">
                 <span>{t.scReject}</span>
                 <kbd className="kbd">R</kbd>
+              </div>
+              <div className="shortcut-row">
+                <span>{t.scNextIssue}</span>
+                <span><kbd className="kbd">N</kbd> / <kbd className="kbd">P</kbd></span>
               </div>
               <div className="shortcut-row">
                 <span>{t.scZoom}</span>

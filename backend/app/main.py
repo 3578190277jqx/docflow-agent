@@ -21,9 +21,11 @@ from app.models import (
     ErpOrderUpsert,
     MesSpecUpsert,
     PolicyConfig,
+    VlmTestRequest,
     WorkflowRun,
 )
 from app.parser import render_pdf_page_png
+from app.vlm import VlmConfig, test_vlm_connection
 from app.workflow import DocFlowEngine
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -370,7 +372,98 @@ def export_run(run_id: str, format: str = "json") -> Response:
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="docflow_{run_id}.csv"'},
         )
-    raise HTTPException(status_code=400, detail="Unsupported export format. Use 'json' or 'csv'.")
+    if fmt == "md":
+        lines = [
+            "---",
+            f"run_id: {run.run_id}",
+            f"doc_type: {run.doc_type.value}",
+            f"filename: {run.filename}",
+            f"status: {run.status.value}",
+            f"version: {run.version}",
+            f"parser_mode: {run.parse_meta.parser_mode}",
+            f"graph_engine: {run.graph_engine}",
+            "---",
+            "",
+            f"# {run.filename}",
+            "",
+            "## Extracted Fields",
+            "",
+            "| Key | Label | Value | Confidence | Source | Provenance |",
+            "| :--- | :--- | :--- | :---: | :--- | :--- |",
+        ]
+        anchors: list[str] = []
+        for f in run.fields:
+            if f.bbox is not None:
+                b = f.bbox
+                prov = f"`p{b.page} [{b.x0:.4f},{b.y0:.4f},{b.x1:.4f},{b.y1:.4f}]`"
+                anchors.append(
+                    f"<!-- provenance: run_id={run.run_id} page={b.page} key={f.key} "
+                    f"bbox=[{b.x0:.4f},{b.y0:.4f},{b.x1:.4f},{b.y1:.4f}] conf={f.confidence:.4f} -->"
+                )
+            else:
+                prov = "—"
+            val_esc = f.value.replace("|", "\\|")
+            lines.append(
+                f"| `{f.key}` | {f.label} | {val_esc} | {f.confidence:.2f} | `{f.source}` | {prov} |"
+            )
+        if anchors:
+            lines.append("")
+            lines.extend(anchors)
+        if run.line_items:
+            lines.extend(
+                [
+                    "",
+                    "## Line Items",
+                    "",
+                    "| Row | SKU / Checkpoint | Details | Status | Provenance |",
+                    "| :---: | :--- | :--- | :---: | :--- |",
+                ]
+            )
+            for item in run.line_items:
+                if item.measured_value is not None or item.spec_min is not None or item.spec_max is not None:
+                    detail = f"measured={item.measured_value}; spec=[{item.spec_min}, {item.spec_max}]"
+                else:
+                    detail = f"qty={item.quantity}; unit_price={item.unit_price}; line_total={item.line_total}"
+                if item.bbox is not None:
+                    b = item.bbox
+                    prov = f"`p{b.page} [{b.x0:.4f},{b.y0:.4f},{b.x1:.4f},{b.y1:.4f}]`"
+                else:
+                    prov = "—"
+                label = f"{item.sku_or_item} {item.description}".strip().replace("|", "\\|")
+                lines.append(f"| {item.line_no} | {label} | {detail} | {item.status} | {prov} |")
+        lines.extend(["", "## Deterministic Validation Issues", ""])
+        if run.issues:
+            for issue in run.issues:
+                lines.append(f"- **[{issue.severity.value.upper()}] `{issue.code}`**: {issue.message}")
+        else:
+            lines.append("All deterministic checks passed.")
+        md_text = "\n".join(lines) + "\n"
+        return Response(
+            content=md_text,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="docflow_{run_id}.md"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported export format. Use 'json', 'csv', or 'md'.")
+
+
+@app.post("/api/vlm/test")
+def probe_vlm_connection(req: VlmTestRequest) -> dict:
+    provider = req.provider
+    base_url = req.base_url.strip()
+    model = req.model.strip()
+    if provider == "ollama":
+        base_url = base_url or "http://127.0.0.1:11434"
+        model = model or "qwen2.5vl:7b"
+    elif provider == "openai_compat":
+        base_url = base_url or "https://api.openai.com/v1"
+        model = model or "gpt-4o-mini"
+    cfg = VlmConfig(
+        provider=provider,
+        base_url=base_url.rstrip("/"),
+        model=model,
+        api_key=req.api_key.strip() or os.getenv("DOCFLOW_VLM_API_KEY", "").strip(),
+    )
+    return test_vlm_connection(cfg)
 
 
 @app.post("/api/runs/{run_id}/review", response_model=WorkflowRun)

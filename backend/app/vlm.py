@@ -183,3 +183,68 @@ def extract_fields_with_vlm(
             latency_ms=elapsed_ms,
             error=f"{type(exc).__name__}: {exc or 'request failed'}",
         )
+
+
+def test_vlm_connection(
+    config: VlmConfig,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    """Probe runtime BYOK VLM connectivity without persisting credentials."""
+    if config.provider == "none":
+        return {
+            "ok": False,
+            "provider": "none",
+            "latency_ms": 0.0,
+            "message": "VLM routing disabled (PyMuPDF + RapidOCR active).",
+        }
+
+    t0 = time.perf_counter()
+    trust_env = not is_local_endpoint(config.base_url)
+    try:
+        with httpx.Client(timeout=5.0, trust_env=trust_env, transport=transport) as client:
+            if config.provider == "ollama":
+                resp = client.get(f"{config.base_url}/api/tags")
+                resp.raise_for_status()
+                data = resp.json()
+                models = [
+                    str(m.get("name", ""))
+                    for m in data.get("models", [])[:12]
+                    if isinstance(m, dict) and m.get("name")
+                ]
+                elapsed = round((time.perf_counter() - t0) * 1000, 2)
+                return {
+                    "ok": True,
+                    "provider": "ollama",
+                    "model": config.model,
+                    "models": models,
+                    "latency_ms": elapsed,
+                }
+
+            api_key = config.api_key or os.getenv("DOCFLOW_VLM_API_KEY", "").strip()
+            if not api_key:
+                return {
+                    "ok": False,
+                    "provider": "openai_compat",
+                    "latency_ms": 0.0,
+                    "error": "API key required (pass api_key or set DOCFLOW_VLM_API_KEY).",
+                }
+            resp = client.get(
+                f"{config.base_url}/models",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+            resp.raise_for_status()
+            elapsed = round((time.perf_counter() - t0) * 1000, 2)
+            return {
+                "ok": True,
+                "provider": "openai_compat",
+                "model": config.model,
+                "latency_ms": elapsed,
+            }
+    except (httpx.HTTPError, ValueError) as exc:
+        elapsed = round((time.perf_counter() - t0) * 1000, 2)
+        return {
+            "ok": False,
+            "provider": config.provider,
+            "latency_ms": elapsed,
+            "error": f"{type(exc).__name__}: {exc}",
+        }

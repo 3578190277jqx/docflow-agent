@@ -149,6 +149,16 @@ class PolicyConfig(BaseModel):
     auto_dispatch_clean: bool = True
     webhook_channel: str = Field(default="feishu", pattern="^(feishu|dingtalk|slack)$")
     notify_on_hitl: bool = True
+    vlm_provider: str = Field(default="none", pattern="^(none|ollama|openai_compat)$")
+    vlm_base_url: str = Field(default="", max_length=256)
+    vlm_model: str = Field(default="", max_length=128)
+
+
+class VlmTestRequest(BaseModel):
+    provider: str = Field(pattern="^(none|ollama|openai_compat)$")
+    base_url: str = Field(default="", max_length=256)
+    model: str = Field(default="", max_length=128)
+    api_key: str = Field(default="", max_length=256)
 
 
 class NotificationRecord(BaseModel):
