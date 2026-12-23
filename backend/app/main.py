@@ -4,6 +4,7 @@ import json
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
@@ -165,6 +166,57 @@ async def ingest_document(
     dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
     dest.write_bytes(content)
     return engine.ingest_and_process(pdf_path=dest, filename=file.filename, doc_type_hint=doc_type)
+
+
+@app.post("/api/documents/ingest/batch")
+async def ingest_documents_batch(
+    files: list[UploadFile] = File(...),
+    doc_type: DocumentType | None = Form(default=None),
+) -> dict:
+    """Ingest up to multiple PDFs/images concurrently using ThreadPoolExecutor(max_workers=4)."""
+    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+    staged: list[tuple[Path, str]] = []
+    errors: list[dict[str, str]] = []
+
+    for f in files:
+        fname = f.filename or "unnamed"
+        if Path(fname).suffix.lower() not in allowed_ext:
+            errors.append({"filename": fname, "error": "Unsupported file extension."})
+            continue
+        content = await f.read()
+        if not content:
+            errors.append({"filename": fname, "error": "File is empty."})
+            continue
+        if len(content) > MAX_UPLOAD_BYTES:
+            errors.append({"filename": fname, "error": "File exceeds 15MB limit."})
+            continue
+        dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(fname).name}"
+        dest.write_bytes(content)
+        staged.append((dest, fname))
+
+    def _run_one(item: tuple[Path, str]) -> WorkflowRun:
+        path_obj, orig_name = item
+        return engine.ingest_and_process(
+            pdf_path=path_obj, filename=orig_name, doc_type_hint=doc_type
+        )
+
+    runs: list[dict] = []
+    if staged:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [(orig_name, pool.submit(_run_one, (p, orig_name))) for p, orig_name in staged]
+            for orig_name, fut in futures:
+                try:
+                    runs.append(fut.result().model_dump())
+                except Exception as exc:
+                    errors.append({"filename": orig_name, "error": str(exc)})
+
+    return {
+        "total": len(files),
+        "succeeded": len(runs),
+        "failed": len(errors),
+        "runs": runs,
+        "errors": errors,
+    }
 
 
 @app.post("/api/runs/reset")

@@ -37,7 +37,7 @@ def test_fastapi_end_to_end_lifecycle_and_observability_headers(tmp_path: Path) 
 
     # 3. Ingest fixture + render PNG page
     fixtures = client.get("/api/fixtures").json()
-    assert len(fixtures) == 12
+    assert len(fixtures) == 14
 
     ingest = client.post("/api/fixtures/cb_inv_math_err_02/ingest")
     assert ingest.status_code == 200
@@ -304,5 +304,72 @@ def test_api_upload_sse_stream_and_error_bounds(tmp_path: Path) -> None:
     assert events[1]["parser_mode"] == "rapidocr_onnx"
     assert events[-1]["event"] == "complete"
     assert events[-1]["run"]["status"] == "dispatched"
+
+
+def test_langgraph_state_graph_compiles_with_expected_nodes(tmp_path: Path) -> None:
+    engine = DocFlowEngine(Database(tmp_path / "lg_compile.sqlite3"))
+    nodes = set(engine.graph.get_graph().nodes.keys())
+    for required in ("ingest", "parse", "mcp_lookup", "validate", "hitl_interrupt", "auto_dispatch"):
+        assert required in nodes
+
+
+def test_multiline_invoice_and_iqc_validate_rows_and_record_langgraph_spans(tmp_path: Path) -> None:
+    if not (FIXTURES_DIR / "manifest.json").exists():
+        generate_all()
+    engine = DocFlowEngine(Database(tmp_path / "multiline.sqlite3"))
+
+    # Multi-SKU invoice: Row 2 math error (100 * 12 = 1200 != 1350) + total rollup mismatch
+    inv_run = engine.ingest_and_process(
+        FIXTURES_DIR / "cb_inv_multiline_07.pdf",
+        "cb_inv_multiline_07.pdf",
+        DocumentType.CROSSBORDER_INVOICE,
+    )
+    assert inv_run.graph_engine == "langgraph"
+    assert len(inv_run.line_items) == 3
+    assert [i.status for i in inv_run.line_items] == ["ok", "error", "ok"]
+    assert any(i.code == "LINE_ARITHMETIC_MISMATCH" for i in inv_run.issues)
+    assert any(i.code == "LINE_SUM_MISMATCH" for i in inv_run.issues)
+    assert inv_run.status.value == "awaiting_approval"
+    assert [s.node for s in inv_run.spans] == [
+        "ingest",
+        "parse",
+        "mcp_lookup",
+        "validate",
+        "hitl_interrupt",
+    ]
+
+    # Multi-checkpoint IQC: CHK-2 out of tolerance [24.90, 25.10] (measured 25.24)
+    iqc_run = engine.ingest_and_process(
+        FIXTURES_DIR / "mfg_iqc_multiline_07.pdf",
+        "mfg_iqc_multiline_07.pdf",
+        DocumentType.MANUFACTURING_IQC,
+    )
+    assert len(iqc_run.line_items) == 3
+    assert [i.status for i in iqc_run.line_items] == ["ok", "error", "ok"]
+    assert any(i.code == "CHECKPOINT_OUT_OF_SPEC" for i in iqc_run.issues)
+    assert iqc_run.line_items[1].bbox is not None
+
+
+def test_batch_parallel_upload_ingests_multiple_documents(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+    inv_bytes = (FIXTURES_DIR / "cb_inv_clean_01.pdf").read_bytes()
+    iqc_bytes = (FIXTURES_DIR / "mfg_iqc_multiline_07.pdf").read_bytes()
+
+    resp = client.post(
+        "/api/documents/ingest/batch",
+        files=[
+            ("files", ("batch_inv.pdf", inv_bytes, "application/pdf")),
+            ("files", ("batch_iqc.pdf", iqc_bytes, "application/pdf")),
+            ("files", ("invalid.txt", b"nope", "text/plain")),
+        ],
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert len(body["runs"]) == 2
+    assert {r["status"] for r in body["runs"]} == {"dispatched", "awaiting_approval"}
+
 
 

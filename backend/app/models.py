@@ -49,6 +49,17 @@ class ExtractedField(BaseModel):
     original_value: str | None = None
 
 
+class SpanRecord(BaseModel):
+    """LangGraph node execution span for latency waterfall tracing."""
+
+    name: str
+    node: str
+    start_ms: float = 0.0
+    duration_ms: float = 0.0
+    status: str = "ok"  # ok | warn | error
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
 class LineItem(BaseModel):
     line_no: int
     sku_or_item: str
@@ -60,6 +71,8 @@ class LineItem(BaseModel):
     spec_max: float | None = None
     measured_value: float | None = None
     bbox: BBox | None = None
+    status: str = "ok"  # ok | error
+    note: str | None = None
 
 
 class ValidationIssue(BaseModel):
@@ -114,6 +127,8 @@ class WorkflowRun(BaseModel):
     issues: list[ValidationIssue] = Field(default_factory=list)
     parse_meta: ParseMetadata
     master_snapshot: dict[str, Any] | None = None
+    spans: list[SpanRecord] = Field(default_factory=list)
+    graph_engine: str = "langgraph"
     mcp_calls: list[McpCallRecord] = Field(default_factory=list)
     audit_events: list[AuditEvent] = Field(default_factory=list)
     created_at: str

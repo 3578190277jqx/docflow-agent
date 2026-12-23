@@ -122,6 +122,14 @@ export const FIXTURE_ZH: Record<string, { title: string; desc: string }> = {
     title: "MFG-06 扫描件超差单 (离线 OCR)",
     desc: "无文本层扫描图，离线 OCR 捕获 45.28mm 超差并拦截。",
   },
+  cb_inv_multiline_07: {
+    title: "CB-07 多行 SKU 发票 (第 2 行算错)",
+    desc: "3 行 SKU 逐行校验，第 2 行 100 × 12.00 应为 1200.00，实写 1350.00。",
+  },
+  mfg_iqc_multiline_07: {
+    title: "MFG-07 多测点 IQC (测点 2 超差)",
+    desc: "3 测点公差矩阵，内孔深度 CHK-2 实测 25.24mm 超出 [24.90, 25.10]。",
+  },
 };
 
 export function localizeFixture(f: FixtureItem, lang: Lang): { title: string; description: string } {
@@ -259,6 +267,12 @@ export const UI = {
     edited: "已改",
     telemetryTitle: "实时智能体与 MCP 日志",
     mcpTraceTitle: "MCP 工具调用轨迹",
+    waterfallTitle: "LangGraph 节点耗时瀑布图",
+    multilineInvTitle: "多行 SKU 明细核验",
+    multilineIqcTitle: "多测点公差矩阵",
+    batchProcessing: "正在并行批量处理",
+    rowPass: "✓ 正常",
+    rowFail: "✗ 异常",
     idle: "空闲",
     streamingDot: "● 流式传输中",
     reset: "清空",
@@ -338,6 +352,12 @@ export const UI = {
     edited: "edited",
     telemetryTitle: "Live Agent & MCP Telemetry",
     mcpTraceTitle: "MCP Tool Execution Trace",
+    waterfallTitle: "LangGraph Span Waterfall",
+    multilineInvTitle: "Multi-SKU Line-Item Check",
+    multilineIqcTitle: "Multi-Checkpoint Matrix",
+    batchProcessing: "Batch processing",
+    rowPass: "✓ OK",
+    rowFail: "✗ ERR",
     idle: "IDLE",
     streamingDot: "● STREAMING",
     reset: "Reset",

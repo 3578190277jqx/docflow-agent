@@ -13,6 +13,7 @@ from app.models import (
     LineItem,
     McpCallRecord,
     ParseMetadata,
+    SpanRecord,
     ValidationIssue,
     WorkflowRun,
     WorkflowStatus,
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     issues_json TEXT NOT NULL,
     parse_meta_json TEXT NOT NULL,
     master_snapshot_json TEXT,
+    spans_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -113,6 +115,7 @@ SEED_ERP_ORDERS = [
     ("PO-2026-8803", "Guangzhou AeroPack Logistics", "EUR", "SKU-PK-905", 200.0, 24.00, 4800.00, "open"),
     ("PO-2026-8804", "Shenzhen NovaTech Co., Ltd.", "USD", "SKU-BT-402", 400.0, 15.00, 6000.00, "open"),
     ("PO-2026-8805", "Hangzhou SilkRoad Apparel", "USD", "SKU-AP-118", 250.0, 22.00, 5500.00, "open"),
+    ("PO-2026-8807", "Shenzhen GlobalLink Supply", "USD", "MULTI-SKU", 350.0, 0.0, 6100.00, "open"),
 ]
 
 SEED_MES_SPECS = [
@@ -161,6 +164,8 @@ class Database:
             }
             if "master_snapshot_json" not in cols:
                 conn.execute("ALTER TABLE workflow_runs ADD COLUMN master_snapshot_json TEXT")
+            if "spans_json" not in cols:
+                conn.execute("ALTER TABLE workflow_runs ADD COLUMN spans_json TEXT")
         finally:
             conn.close()
         with self.transaction() as conn:
@@ -268,8 +273,8 @@ class Database:
                     run_id, doc_type, filename, pdf_path, status, version,
                     requires_human_approval, approval_reason,
                     fields_json, line_items_json, issues_json, parse_meta_json,
-                    master_snapshot_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    master_snapshot_json, spans_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run.run_id,
@@ -287,6 +292,7 @@ class Database:
                     json.dumps(run.master_snapshot, ensure_ascii=False)
                     if run.master_snapshot is not None
                     else None,
+                    json.dumps([s.model_dump() for s in run.spans], ensure_ascii=False),
                     run.created_at,
                     run.updated_at,
                 ),
@@ -443,6 +449,9 @@ class Database:
             master_snapshot=json.loads(row["master_snapshot_json"])
             if "master_snapshot_json" in row.keys() and row["master_snapshot_json"]
             else None,
+            spans=[SpanRecord(**s) for s in json.loads(row["spans_json"])]
+            if "spans_json" in row.keys() and row["spans_json"]
+            else [],
             mcp_calls=[
                 McpCallRecord(
                     id=m["id"],

@@ -6,27 +6,27 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.db import ConflictError, Database
+from app.graph import DocFlowState, build_docflow_graph, stream_docflow_graph
 from app.mcp_server import McpToolClient
 from app.models import (
     ApprovalRequest,
     AuditEvent,
     DocumentType,
     McpCallRecord,
-    Severity,
     WorkflowRun,
     WorkflowStatus,
     utc_now_iso,
 )
-from app.parser import parse_pdf_document
 from app.rules import validate_document
 
 
 class DocFlowEngine:
-    """Durable, versioned document workflow orchestrator with HITL, MCP dispatch, and SSE streaming."""
+    """Durable, versioned document workflow orchestrator powered by LangGraph StateGraph."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
         self.mcp = McpToolClient(db)
+        self.graph = build_docflow_graph(self.mcp, self._dispatch_external)
 
     def ingest_and_process(
         self,
@@ -58,185 +58,93 @@ class DocFlowEngine:
     ) -> Iterator[dict[str, Any]]:
         run_id = f"run_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
-        events: list[AuditEvent] = []
-        mcp_calls: list[McpCallRecord] = []
-
-        # Stage 1: Ingest
-        t_ingest = time.perf_counter()
-        path_obj = Path(pdf_path)
-        size_kb = round(path_obj.stat().st_size / 1024, 1) if path_obj.exists() else 0.0
-        ingest_ms = round((time.perf_counter() - t_ingest) * 1000, 2)
-        yield {
-            "event": "stage",
-            "stage": "ingest",
-            "status": "done",
-            "message": f"Loaded {filename} ({size_kb} KB) into pipeline [{run_id}]",
+        initial_state: DocFlowState = {
+            "run_id": run_id,
+            "pdf_path": str(pdf_path),
             "filename": filename,
-            "latency_ms": ingest_ms,
+            "doc_type_hint": doc_type_hint,
+            "auto_dispatch_clean": auto_dispatch_clean,
+            "t0": time.perf_counter(),
+            "pacing_delay_s": pacing_delay_s,
+            "events": [],
+            "mcp_calls": [],
+            "spans": [],
         }
-        if pacing_delay_s > 0:
-            time.sleep(pacing_delay_s)
 
-        # Stage 2: Parse / OCR / Tiered VLM
-        doc_type, fields, line_items, parse_meta = parse_pdf_document(pdf_path, doc_type_hint)
-        events.append(
-            AuditEvent(
-                id=f"ev_{uuid.uuid4().hex[:10]}",
-                run_id=run_id,
-                version=1,
-                event_type="document_parsed",
-                actor="docflow.parser",
-                detail={
-                    "doc_type": doc_type.value,
-                    "parser_mode": parse_meta.parser_mode,
-                    "vlm_routed_fields": parse_meta.vlm_routed_fields,
-                    "latency_ms": parse_meta.parse_latency_ms,
-                },
-                created_at=utc_now_iso(),
-            )
-        )
-        yield {
-            "event": "stage",
-            "stage": "parse",
-            "status": "done",
-            "parser_mode": parse_meta.parser_mode,
-            "field_count": len(fields),
-            "vlm_routed_fields": parse_meta.vlm_routed_fields,
-            "latency_ms": parse_meta.parse_latency_ms,
-            "estimated_tokens": parse_meta.estimated_tokens,
-        }
-        if pacing_delay_s > 0:
-            time.sleep(pacing_delay_s)
-
-        # Stage 3: MCP Master Lookup
-        fmap = {f.key: f for f in fields}
-        external_record: dict[str, Any] | None = None
-        lookup_tool = (
-            "erp_get_order"
-            if doc_type == DocumentType.CROSSBORDER_INVOICE
-            else "mes_get_spec"
-        )
-        lookup_ms = 0.0
-        if doc_type == DocumentType.CROSSBORDER_INVOICE:
-            po_number = fmap.get("po_number").value.strip() if fmap.get("po_number") else ""
-            if po_number:
-                call = self.mcp.call("erp_get_order", {"po_number": po_number})
-                mcp_calls.append(call)
-                external_record = call.result.get("order")
-                lookup_ms = call.latency_ms
-        else:
-            part_no = fmap.get("part_no").value.strip() if fmap.get("part_no") else ""
-            if part_no:
-                call = self.mcp.call("mes_get_spec", {"part_no": part_no})
-                mcp_calls.append(call)
-                external_record = call.result.get("spec")
-                lookup_ms = call.latency_ms
-
-        yield {
-            "event": "stage",
-            "stage": "mcp_lookup",
-            "status": "done",
-            "tool_name": lookup_tool,
-            "found": external_record is not None,
-            "master_snapshot": external_record,
-            "latency_ms": lookup_ms,
-        }
-        if pacing_delay_s > 0:
-            time.sleep(pacing_delay_s)
-
-        # Stage 4: Deterministic Validation
-        t_val = time.perf_counter()
-        issues = validate_document(doc_type, fields, external_record)
-        val_ms = round((time.perf_counter() - t_val) * 1000, 2)
-        has_blocking = any(i.severity in (Severity.ERROR, Severity.WARNING) for i in issues)
-
-        events.append(
-            AuditEvent(
-                id=f"ev_{uuid.uuid4().hex[:10]}",
-                run_id=run_id,
-                version=1,
-                event_type="deterministic_validation_completed",
-                actor="docflow.rules",
-                detail={
+        final_state: dict[str, Any] = dict(initial_state)
+        for node_name, merged in stream_docflow_graph(
+            self.graph, initial_state, pacing_delay_s=pacing_delay_s
+        ):
+            final_state = merged
+            if node_name == "ingest":
+                yield {
+                    "event": "stage",
+                    "stage": "ingest",
+                    "status": "done",
+                    "message": f"Loaded {filename} ({merged.get('size_kb', 0)} KB) via LangGraph [{run_id}]",
+                    "filename": filename,
+                    "latency_ms": merged.get("ingest_ms", 0.0),
+                }
+            elif node_name == "parse":
+                pm = merged["parse_meta"]
+                yield {
+                    "event": "stage",
+                    "stage": "parse",
+                    "status": "done",
+                    "parser_mode": pm.parser_mode,
+                    "field_count": len(merged["fields"]),
+                    "line_items_count": len(merged["line_items"]),
+                    "vlm_routed_fields": pm.vlm_routed_fields,
+                    "latency_ms": pm.parse_latency_ms,
+                    "estimated_tokens": pm.estimated_tokens,
+                }
+            elif node_name == "mcp_lookup":
+                yield {
+                    "event": "stage",
+                    "stage": "mcp_lookup",
+                    "status": "done",
+                    "tool_name": merged["lookup_tool"],
+                    "found": merged.get("external_record") is not None,
+                    "master_snapshot": merged.get("external_record"),
+                    "latency_ms": merged.get("lookup_ms", 0.0),
+                }
+            elif node_name == "validate":
+                issues = merged["issues"]
+                yield {
+                    "event": "stage",
+                    "stage": "validate",
+                    "status": "done",
                     "issues_count": len(issues),
                     "issue_codes": [i.code for i in issues],
-                },
-                created_at=utc_now_iso(),
-            )
-        )
-        yield {
-            "event": "stage",
-            "stage": "validate",
-            "status": "done",
-            "issues_count": len(issues),
-            "issue_codes": [i.code for i in issues],
-            "latency_ms": val_ms,
-        }
-        if pacing_delay_s > 0:
-            time.sleep(pacing_delay_s)
-
-        # Stage 5: Durable Decision (HITL Interrupt or Auto-Dispatch)
-        if has_blocking:
-            status = WorkflowStatus.AWAITING_APPROVAL
-            requires_approval = True
-            approval_reason = f"{len(issues)} validation issue(s) require human review before external sync."
-            events.append(
-                AuditEvent(
-                    id=f"ev_{uuid.uuid4().hex[:10]}",
-                    run_id=run_id,
-                    version=1,
-                    event_type="workflow_interrupted_for_hitl",
-                    actor="docflow.orchestrator",
-                    detail={"reason": approval_reason},
-                    created_at=utc_now_iso(),
-                )
-            )
-        else:
-            requires_approval = False
-            approval_reason = None
-            if auto_dispatch_clean:
-                dispatch_call = self._dispatch_external(
-                    run_id=run_id,
-                    doc_type=doc_type,
-                    fmap=fmap,
-                    decision="approve",
-                    issues_count=0,
-                )
-                mcp_calls.append(dispatch_call)
-                status = WorkflowStatus.DISPATCHED
-                events.append(
-                    AuditEvent(
-                        id=f"ev_{uuid.uuid4().hex[:10]}",
-                        run_id=run_id,
-                        version=1,
-                        event_type="auto_approved_and_dispatched",
-                        actor="docflow.orchestrator",
-                        detail={"mcp_tool": dispatch_call.tool_name, "result": dispatch_call.result},
-                        created_at=utc_now_iso(),
-                    )
-                )
-            else:
-                status = WorkflowStatus.AUTO_APPROVED
+                    "latency_ms": merged.get("val_ms", 0.0),
+                }
 
         run = WorkflowRun(
             run_id=run_id,
-            doc_type=doc_type,
+            doc_type=final_state["doc_type"],
             filename=filename,
-            status=status,
+            status=final_state["status"],
             version=1,
-            requires_human_approval=requires_approval,
-            approval_reason=approval_reason,
-            fields=fields,
-            line_items=line_items,
-            issues=issues,
-            parse_meta=parse_meta,
-            master_snapshot=external_record,
-            mcp_calls=mcp_calls,
-            audit_events=events,
+            requires_human_approval=final_state["requires_human_approval"],
+            approval_reason=final_state.get("approval_reason"),
+            fields=final_state["fields"],
+            line_items=final_state["line_items"],
+            issues=final_state["issues"],
+            parse_meta=final_state["parse_meta"],
+            master_snapshot=final_state.get("external_record"),
+            spans=final_state.get("spans", []),
+            graph_engine="langgraph",
+            mcp_calls=final_state.get("mcp_calls", []),
+            audit_events=final_state.get("events", []),
             created_at=now,
             updated_at=now,
         )
-        self.db.save_new_run(run, str(Path(pdf_path).resolve()), events, mcp_calls)
+        self.db.save_new_run(
+            run,
+            str(Path(pdf_path).resolve()),
+            run.audit_events,
+            run.mcp_calls,
+        )
         yield {
             "event": "complete",
             "stage": "decision",
@@ -256,6 +164,7 @@ class DocFlowEngine:
             )
 
         updated_fields = [f.model_copy(deep=True) for f in run.fields]
+        updated_items = [item.model_copy(deep=True) for item in run.line_items]
         overrides_applied: dict[str, dict[str, str]] = {}
         for f in updated_fields:
             if f.key in req.field_overrides:
@@ -273,19 +182,21 @@ class DocFlowEngine:
 
         external_record = None
         if run.doc_type == DocumentType.CROSSBORDER_INVOICE:
-            po_no = fmap.get("po_number").value.strip() if fmap.get("po_number") else ""
+            po_no = fmap["po_number"].value.strip() if "po_number" in fmap else ""
             if po_no:
                 call = self.mcp.call("erp_get_order", {"po_number": po_no})
                 new_mcp_calls.append(call)
                 external_record = call.result.get("order")
         else:
-            part_no = fmap.get("part_no").value.strip() if fmap.get("part_no") else ""
+            part_no = fmap["part_no"].value.strip() if "part_no" in fmap else ""
             if part_no:
                 call = self.mcp.call("mes_get_spec", {"part_no": part_no})
                 new_mcp_calls.append(call)
                 external_record = call.result.get("spec")
 
-        revalidated_issues = validate_document(run.doc_type, updated_fields, external_record)
+        revalidated_issues = validate_document(
+            run.doc_type, updated_fields, external_record, line_items=updated_items
+        )
 
         if overrides_applied:
             new_events.append(

@@ -9,6 +9,7 @@ interface DocumentStageProps {
   currentPage: number;
   isStreaming: boolean;
   highlightedKeys: string[];
+  highlightedRowNo?: number | null;
   issueFieldSet: Set<string>;
   fieldEdits: Record<string, string>;
   zoom: number;
@@ -28,6 +29,7 @@ export function DocumentStage({
   currentPage,
   isStreaming,
   highlightedKeys,
+  highlightedRowNo = null,
   issueFieldSet,
   fieldEdits,
   zoom,
@@ -222,6 +224,36 @@ export function DocumentStage({
           )}
 
           <svg className="bbox-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+            {run.line_items.length > 1 &&
+              run.line_items.map((item) => {
+                if (!item.bbox || item.bbox.page !== currentPage) return null;
+                const isRowFocused = highlightedRowNo === item.line_no;
+                const isRowErr = item.status === "error";
+                const stroke = isRowErr ? "#e11d48" : isRowFocused ? "#0284c7" : "#0d9488";
+                const fill = isRowFocused
+                  ? "rgba(2, 132, 199, 0.22)"
+                  : isRowErr
+                  ? "rgba(225, 29, 72, 0.14)"
+                  : "rgba(13, 148, 136, 0.06)";
+                return (
+                  <rect
+                    key={`row-${item.line_no}`}
+                    x={item.bbox.x0 * 1000 - 4}
+                    y={item.bbox.y0 * 1000 - 3}
+                    width={(item.bbox.x1 - item.bbox.x0) * 1000 + 8}
+                    height={(item.bbox.y1 - item.bbox.y0) * 1000 + 6}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={isRowFocused ? 3.5 : 1.6}
+                    strokeDasharray={isRowFocused ? undefined : "5 3"}
+                    rx={3}
+                    style={{
+                      filter: isRowFocused || isRowErr ? `drop-shadow(0 0 6px ${stroke})` : "none",
+                      pointerEvents: "none",
+                    }}
+                  />
+                );
+              })}
             {run.fields.map((f) => {
               if (!f.bbox || f.bbox.page !== currentPage) return null;
               const isFocused = highlightedKeys.includes(f.key) || activePopoverKey === f.key;

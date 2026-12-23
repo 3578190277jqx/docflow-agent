@@ -171,6 +171,8 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [highlightedKeys, setHighlightedKeys] = useState<string[]>([]);
+  const [highlightedRowNo, setHighlightedRowNo] = useState<number | null>(null);
+  const [batchCount, setBatchCount] = useState<number>(0);
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [reviewComment, setReviewComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -343,18 +345,63 @@ export default function App() {
     }
   }, [selectedRun?.run_id, selectedRun?.version]);
 
-  // Helper to upload any File (via input, drag-drop, or clipboard Ctrl+V)
-  async function uploadFile(file: File, sourceLabel?: string) {
+  async function uploadFiles(fileList: File[], sourceLabel?: string) {
     const allowed = /\.(pdf|png|jpe?g|webp)$/i;
-    if (!allowed.test(file.name) && !file.type.startsWith("image/") && file.type !== "application/pdf") {
+    const valid = fileList.filter(
+      (f) => allowed.test(f.name) || f.type.startsWith("image/") || f.type === "application/pdf"
+    );
+    if (valid.length === 0) {
       pushToast(lang === "zh" ? "仅支持 PDF / PNG / JPG / WEBP 文件" : "Only PDF / PNG / JPG / WEBP supported", "err");
       return;
     }
+    if (valid.length === 1) {
+      const form = new FormData();
+      form.append("file", valid[0]);
+      if (filterType !== "all") form.append("doc_type", filterType);
+      if (sourceLabel) pushToast(sourceLabel, "info");
+      await runStream(`${API_BASE}/api/documents/ingest/stream`, { method: "POST", body: form }, valid[0].name);
+      return;
+    }
+
+    // Parallel batch ingestion for 2+ files
+    setBusy(true);
+    setBatchCount(valid.length);
+    setErrorMsg(null);
     const form = new FormData();
-    form.append("file", file);
+    valid.forEach((f) => form.append("files", f));
     if (filterType !== "all") form.append("doc_type", filterType);
-    if (sourceLabel) pushToast(sourceLabel, "info");
-    await runStream(`${API_BASE}/api/documents/ingest/stream`, { method: "POST", body: form }, file.name);
+    pushLog("SYSTEM", `Starting parallel batch ingest (${valid.length} files)...`);
+    try {
+      const res = await fetch(`${API_BASE}/api/documents/ingest/batch`, { method: "POST", body: form });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      const createdRuns: WorkflowRun[] = data.runs ?? [];
+      if (createdRuns.length > 0) {
+        setRuns((prev) => [
+          ...createdRuns,
+          ...prev.filter((r) => !createdRuns.some((c) => c.run_id === r.run_id)),
+        ]);
+        setSelectedRunId(createdRuns[0].run_id);
+        setPipeline(pipelineFromRun(createdRuns[0], lang));
+      }
+      pushLog("SYSTEM", `Batch finished: ${data.succeeded}/${data.total} succeeded, ${data.failed} failed.`);
+      pushToast(
+        lang === "zh"
+          ? `批量处理完成：成功 ${data.succeeded} / ${data.total}`
+          : `Batch complete: ${data.succeeded} / ${data.total}`,
+        data.failed > 0 ? "warn" : "ok"
+      );
+    } catch (err) {
+      setErrorMsg(String(err));
+      pushToast(lang === "zh" ? "批量上传失败" : "Batch upload failed", "err");
+    } finally {
+      setBatchCount(0);
+      setBusy(false);
+    }
+  }
+
+  async function uploadFile(file: File, sourceLabel?: string) {
+    await uploadFiles([file], sourceLabel);
   }
 
   // Global Ctrl+V clipboard screenshot paste listener
@@ -595,9 +642,9 @@ export default function App() {
   }
 
   async function handleUploadInput(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await uploadFile(file);
+    const list = e.target.files ? Array.from(e.target.files) : [];
+    if (list.length === 0) return;
+    await uploadFiles(list);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -801,8 +848,8 @@ export default function App() {
     e.preventDefault();
     dragCounterRef.current = 0;
     setDragActive(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) await uploadFile(file);
+    const list = Array.from(e.dataTransfer.files ?? []);
+    if (list.length > 0) await uploadFiles(list);
   };
 
   return (
@@ -888,6 +935,7 @@ export default function App() {
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept="application/pdf,image/png,image/jpeg,image/webp"
               style={{ display: "none" }}
               onChange={handleUploadInput}
@@ -962,6 +1010,18 @@ export default function App() {
             ))}
           </div>
         </section>
+
+        {batchCount > 0 && (
+          <div className="batch-bar">
+            <Cpu size={14} />
+            <span>
+              {t.batchProcessing} ({batchCount})...
+            </span>
+            <div className="batch-track">
+              <div className="batch-fill" />
+            </div>
+          </div>
+        )}
 
         {errorMsg && (
           <div
@@ -1117,6 +1177,7 @@ export default function App() {
                 currentPage={currentPage}
                 isStreaming={isStreaming}
                 highlightedKeys={highlightedKeys}
+                highlightedRowNo={highlightedRowNo}
                 issueFieldSet={issueFieldSet}
                 fieldEdits={fieldEdits}
                 zoom={zoom}
@@ -1313,6 +1374,94 @@ export default function App() {
                         )}
                       </div>
 
+                      {selectedRun.line_items && selectedRun.line_items.length > 1 && (
+                        <div className="section-card glow-card" onMouseMove={trackGlow}>
+                          <div className="section-title">
+                            <span>
+                              <ListChecks size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }} />
+                              {selectedRun.doc_type === "crossborder_invoice"
+                                ? t.multilineInvTitle
+                                : t.multilineIqcTitle}{" "}
+                              ({selectedRun.line_items.length})
+                            </span>
+                            <span className={selectedRun.line_items.some((i) => i.status === "error") ? "badge badge-err" : "badge badge-ok"}>
+                              {selectedRun.line_items.some((i) => i.status === "error") ? t.rowFail : t.rowPass}
+                            </span>
+                          </div>
+                          {selectedRun.doc_type === "crossborder_invoice" ? (
+                            <table className="multiline-table">
+                              <thead>
+                                <tr>
+                                  <th>#</th>
+                                  <th>SKU</th>
+                                  <th>Qty</th>
+                                  <th>Price</th>
+                                  <th>Total</th>
+                                  <th>{t.colStatus}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {selectedRun.line_items.map((item) => (
+                                  <tr
+                                    key={item.line_no}
+                                    className={item.status === "error" ? "row-err" : "row-ok"}
+                                    onMouseEnter={() => setHighlightedRowNo(item.line_no)}
+                                    onMouseLeave={() => setHighlightedRowNo(null)}
+                                  >
+                                    <td className="mono">{item.line_no}</td>
+                                    <td className="mono">{item.sku_or_item}</td>
+                                    <td className="mono">{item.quantity}</td>
+                                    <td className="mono">{item.unit_price.toFixed(2)}</td>
+                                    <td className="mono">{item.line_total.toFixed(2)}</td>
+                                    <td title={item.note ?? ""}>
+                                      {item.status === "error" ? t.rowFail : t.rowPass}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <table className="multiline-table">
+                              <thead>
+                                <tr>
+                                  <th>ID</th>
+                                  <th>{lang === "zh" ? "检测项" : "Checkpoint"}</th>
+                                  <th>{lang === "zh" ? "公差 (mm)" : "Spec (mm)"}</th>
+                                  <th>{lang === "zh" ? "实测 (mm)" : "Measured"}</th>
+                                  <th>{t.colStatus}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {selectedRun.line_items.map((item) => (
+                                  <tr
+                                    key={item.line_no}
+                                    className={item.status === "error" ? "row-err" : "row-ok"}
+                                    onMouseEnter={() => setHighlightedRowNo(item.line_no)}
+                                    onMouseLeave={() => setHighlightedRowNo(null)}
+                                  >
+                                    <td className="mono">{item.sku_or_item}</td>
+                                    <td>{item.description}</td>
+                                    <td className="mono">
+                                      {item.spec_min != null && item.spec_max != null
+                                        ? `${item.spec_min.toFixed(2)} - ${item.spec_max.toFixed(2)}`
+                                        : "—"}
+                                    </td>
+                                    <td className="mono">
+                                      {item.measured_value !== null && item.measured_value !== undefined
+                                        ? item.measured_value.toFixed(2)
+                                        : "—"}
+                                    </td>
+                                    <td title={item.note ?? ""}>
+                                      {item.status === "error" ? t.rowFail : t.rowPass}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )}
+
                       <div className="section-card glow-card" onMouseMove={trackGlow}>
                         <div className="section-title">
                           <span>
@@ -1405,9 +1554,51 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* TAB 3: Telemetry & MCP Trace */}
+                  {/* TAB 3: Telemetry, LangGraph Waterfall & MCP Trace */}
                   {activeTab === "telemetry" && (
                     <>
+                      {selectedRun.spans && selectedRun.spans.length > 0 && (() => {
+                        const maxEnd = Math.max(
+                          1,
+                          ...selectedRun.spans.map((s) => s.start_ms + Math.max(s.duration_ms, 0.5))
+                        );
+                        return (
+                          <div className="section-card glow-card" onMouseMove={trackGlow}>
+                            <div className="section-title">
+                              <span>
+                                <Cpu size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }} />
+                                {t.waterfallTitle}
+                              </span>
+                              <span className="badge badge-cyan">
+                                {selectedRun.graph_engine || "langgraph"} · {maxEnd.toFixed(1)}ms
+                              </span>
+                            </div>
+                            {selectedRun.spans.map((sp, idx) => {
+                              const leftPct = Math.max(0, Math.min(96, (sp.start_ms / maxEnd) * 100));
+                              const widthPct = Math.max(
+                                4,
+                                Math.min(100 - leftPct, (Math.max(sp.duration_ms, 0.4) / maxEnd) * 100)
+                              );
+                              return (
+                                <div key={`${sp.node}-${idx}`} className="waterfall-row">
+                                  <span className="waterfall-name" title={sp.name}>
+                                    {sp.name}
+                                  </span>
+                                  <div className="waterfall-track">
+                                    <div
+                                      className={`waterfall-bar ${sp.status}`}
+                                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                      title={`${sp.node}: +${sp.start_ms}ms · dur ${sp.duration_ms}ms`}
+                                    />
+                                  </div>
+                                  <span className="mono waterfall-dur">{sp.duration_ms.toFixed(1)}ms</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
                       <div className="section-card glow-card" onMouseMove={trackGlow}>
                         <div className="section-title">
                           <span>

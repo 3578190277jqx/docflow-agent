@@ -215,6 +215,49 @@
     }
   },
   {
+    "id": "cb_inv_multiline_07",
+    "title": "CB-07 Multi-SKU Invoice (Line 2 Error)",
+    "doc_type": "crossborder_invoice",
+    "filename": "cb_inv_multiline_07.pdf",
+    "expected_decision": "awaiting_approval",
+    "expected_anomaly": true,
+    "description": "3-SKU invoice where Line 2 calculates 100 x 12.00 = 1200.00 but states 1350.00.",
+    "ground_truth": {
+      "invoice_no": "INV-2026-9007",
+      "po_number": "PO-2026-8807",
+      "supplier": "Shenzhen GlobalLink Supply",
+      "currency": "USD",
+      "hs_code": "85183000",
+      "sku": "MULTI-SKU",
+      "quantity": "350",
+      "unit_price": "0.00",
+      "total_amount": "6250.00",
+      "gross_weight": "165.0",
+      "net_weight": "149.0",
+      "incoterms": "FOB Shenzhen"
+    }
+  },
+  {
+    "id": "mfg_iqc_multiline_07",
+    "title": "MFG-07 Multi-Checkpoint IQC (CHK-2 Fail)",
+    "doc_type": "manufacturing_iqc",
+    "filename": "mfg_iqc_multiline_07.pdf",
+    "expected_decision": "awaiting_approval",
+    "expected_anomaly": true,
+    "description": "3-checkpoint IQC sheet where Bore Depth CHK-2 (25.24mm) exceeds [24.90, 25.10].",
+    "ground_truth": {
+      "report_no": "IQC-2026-507",
+      "lot_no": "LOT-202612-M07",
+      "part_no": "PN-SHAFT-12MM",
+      "supplier": "Suzhou Precision Metal Co.",
+      "sample_size": "100",
+      "defect_qty": "1",
+      "measured_value": "12.01",
+      "spec_range": "11.95 - 12.05 mm",
+      "inspector": "Q. Zhou (QA-05)"
+    }
+  },
+  {
     "id": "cb_inv_scan_ocr_06",
     "title": "CB-06 Scanned PNG Invoice (RapidOCR)",
     "doc_type": "crossborder_invoice",

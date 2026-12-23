@@ -83,6 +83,30 @@ export interface ParseMetadata {
   estimated_tokens: number;
 }
 
+export interface SpanRecord {
+  name: string;
+  node: string;
+  start_ms: number;
+  duration_ms: number;
+  status: string;
+  meta: Record<string, unknown>;
+}
+
+export interface LineItem {
+  line_no: number;
+  sku_or_item: string;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  spec_min?: number | null;
+  spec_max?: number | null;
+  measured_value?: number | null;
+  bbox?: BBox | null;
+  status: string;
+  note?: string | null;
+}
+
 export interface WorkflowRun {
   run_id: string;
   doc_type: DocumentType;
@@ -92,9 +116,12 @@ export interface WorkflowRun {
   requires_human_approval: boolean;
   approval_reason?: string | null;
   fields: ExtractedField[];
+  line_items: LineItem[];
   issues: ValidationIssue[];
   parse_meta: ParseMetadata;
   master_snapshot?: Record<string, unknown> | null;
+  spans: SpanRecord[];
+  graph_engine?: string;
   mcp_calls: McpCallRecord[];
   audit_events: AuditEvent[];
   created_at: string;

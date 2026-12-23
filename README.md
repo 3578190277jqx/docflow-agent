@@ -8,7 +8,7 @@
 
 | 层级 | 技术选型 | 核心用途 |
 | :--- | :--- | :--- |
-| **后端与工作流** | `Python 3.11+` · `FastAPI` · `Uvicorn` · `Pydantic v2` | REST API、严格数据契约校验、异步上传与状态机编排 |
+| **后端与工作流** | `Python 3.11+` · `LangGraph (StateGraph)` · `FastAPI` · `Uvicorn` · `Pydantic v2` | 真实 LangGraph 状态图编排与条件路由、Span 级耗时追踪、REST/SSE 流式接口、批量并行上传（`ThreadPoolExecutor`） |
 | **文档与离线 OCR 解析** | `PyMuPDF (pymupdf)` · `RapidOCR (PaddleOCR ONNX)` · `Pillow` · `ReportLab` | 电子 PDF 词块坐标（BBox）提取、纯图像/扫描件离线 OCR 识别与真实像素 BBox 生成、合成单据生成 |
 | **视觉模型路由（VLM）** | `httpx` · `Ollama Vision API` (`qwen2.5vl`) · `OpenAI-Compatible VLM` | 低置信度字段 / 纯扫描件分层路由、JSON Schema 强约束、本地代理隔离（`trust_env=False`）与超时优雅降级 |
 | **工具协议与外部集成** | `MCP v2 SDK (MCPServer)` | 标准 `stdio` MCP Server，封装 ERP/MES 查询与带 `idempotency_key` 的幂等回写工具 |
@@ -45,9 +45,10 @@ flowchart LR
    - 三层解析：`PyMuPDF`（电子 PDF）→ `RapidOCR`（PaddleOCR ONNX 离线扫描图）→ 可选 `VLM` 分层兜底；SVG 覆盖层实现发光 BBox 与右侧字段/异常告警双向联动高亮及悬浮标签胶囊。
 3. **ERP/MES 可视化 Diff 对账与公差仪表盘**
    - 右侧直观展示「单据提取值 vs ERP/MES 主数据预期值」逐项 Diff（高亮 `✗ DIFF` 差异行），制造业 IQC 场景自带 **Dimensional Tolerance Gauge 公差仪表盘**（绿色安全区 `[LSL, USL]` + 发光实测指针）。
-4. **双场景确定性规则引擎（绝不让 LLM 做算术或直接放行）**
-   - **跨境电商商业发票 / 装箱单**：自动校验 `数量 × 单价 = 总金额`、毛重 ≥ 净重、HS Code 格式，并通过 MCP 查询模拟 ERP 采购订单完成 SKU/数量/单价/币种四维对账。
-   - **制造业 IQC 来料质检单**：通过 MCP 查询模拟 MES 物料主数据，自动校验关键实测尺寸公差范围 `[spec_min, spec_max]` 与抽检不良率 `AQL` 上限。
+4. **双场景多行明细核验与批量并行处理（绝不让 LLM 做算术或直接放行）**
+   - **跨境电商多行 SKU 发票**：自动解析 `ITEM-N` 表格行与每行 BBox，逐行核验 `数量 × 单价 = 小计` 与整单汇总，并与 ERP 采购单四维对账。
+   - **制造业多测点 IQC 质检单**：自动解析 `CHK-N` 多测点公差矩阵并逐项判定 `[spec_min, spec_max]`、AQL 不良率与 MES 物料主数据。
+   - **批量并行上传 + LangGraph Span 耗时瀑布图**：新增 `/api/documents/ingest/batch` 支持多文件并行入库；`日志 & MCP` 标签页内置 **LangSmith 风格耗时瀑布图**，直观展示各 LangGraph 节点起止时间与耗时。
 5. **持久化人工审批工作流（Durable HITL & 乐观锁防重）**
    - 所有异常或低置信度单据在 SQLite WAL + `BEGIN IMMEDIATE` 事务中持久化挂起（跨进程重启可恢复）。
    - 审核员可在前端修正提取字段并重新触发确定性校验；审批接口强制校验版本号 `version`，杜绝旧页面重复审批与并发竞态。

@@ -287,37 +287,75 @@ def parse_pdf_document(
     field_map = {f.key: f for f in fields}
     line_items: list[LineItem] = []
     if doc_type == DocumentType.CROSSBORDER_INVOICE:
-        try:
-            qty = float(field_map["quantity"].value.replace(",", "")) if field_map["quantity"].value else 0.0
-            price = float(field_map["unit_price"].value.replace(",", "")) if field_map["unit_price"].value else 0.0
-            total = float(field_map["total_amount"].value.replace(",", "")) if field_map["total_amount"].value else 0.0
-        except ValueError:
-            qty, price, total = 0.0, 0.0, 0.0
-        line_items.append(
-            LineItem(
-                line_no=1,
-                sku_or_item=field_map["sku"].value or "UNKNOWN",
-                description=f"HS {field_map['hs_code'].value or 'N/A'}",
-                quantity=qty,
-                unit_price=price,
-                line_total=total,
-                bbox=field_map["sku"].bbox,
-            )
+        item_re = re.compile(
+            r"ITEM-(\d+)\s*\|\s*([A-Za-z0-9\-]+)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)",
+            re.IGNORECASE,
         )
+        for line in lines:
+            m = item_re.search(line.text)
+            if m:
+                line_items.append(
+                    LineItem(
+                        line_no=int(m.group(1)),
+                        sku_or_item=m.group(2).strip(),
+                        description=f"Row {m.group(1)}",
+                        quantity=float(m.group(3).replace(",", "")),
+                        unit_price=float(m.group(4).replace(",", "")),
+                        line_total=float(m.group(5).replace(",", "")),
+                        bbox=line.bbox,
+                    )
+                )
+        if not line_items:
+            try:
+                qty = float(field_map["quantity"].value.replace(",", "")) if field_map["quantity"].value else 0.0
+                price = float(field_map["unit_price"].value.replace(",", "")) if field_map["unit_price"].value else 0.0
+                total = float(field_map["total_amount"].value.replace(",", "")) if field_map["total_amount"].value else 0.0
+            except ValueError:
+                qty, price, total = 0.0, 0.0, 0.0
+            line_items.append(
+                LineItem(
+                    line_no=1,
+                    sku_or_item=field_map["sku"].value or "UNKNOWN",
+                    description=f"HS {field_map['hs_code'].value or 'N/A'}",
+                    quantity=qty,
+                    unit_price=price,
+                    line_total=total,
+                    bbox=field_map["sku"].bbox,
+                )
+            )
     else:
-        try:
-            measured = float(field_map["measured_value"].value.replace(",", "")) if field_map["measured_value"].value else None
-        except ValueError:
-            measured = None
-        line_items.append(
-            LineItem(
-                line_no=1,
-                sku_or_item=field_map["part_no"].value or "UNKNOWN",
-                description=f"Lot {field_map['lot_no'].value or 'N/A'}",
-                measured_value=measured,
-                bbox=field_map["measured_value"].bbox,
-            )
+        chk_re = re.compile(
+            r"CHK-(\d+)\s*\|\s*([^|]+?)\s*\|\s*([0-9.]+)\s*-\s*([0-9.]+)\s*\|\s*([0-9.]+)",
+            re.IGNORECASE,
         )
+        for line in lines:
+            m = chk_re.search(line.text)
+            if m:
+                line_items.append(
+                    LineItem(
+                        line_no=int(m.group(1)),
+                        sku_or_item=f"CHK-{m.group(1)}",
+                        description=m.group(2).strip(),
+                        spec_min=float(m.group(3)),
+                        spec_max=float(m.group(4)),
+                        measured_value=float(m.group(5)),
+                        bbox=line.bbox,
+                    )
+                )
+        if not line_items:
+            try:
+                measured = float(field_map["measured_value"].value.replace(",", "")) if field_map["measured_value"].value else None
+            except ValueError:
+                measured = None
+            line_items.append(
+                LineItem(
+                    line_no=1,
+                    sku_or_item=field_map["part_no"].value or "UNKNOWN",
+                    description=f"Lot {field_map['lot_no'].value or 'N/A'}",
+                    measured_value=measured,
+                    bbox=field_map["measured_value"].bbox,
+                )
+            )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
     estimated_tokens = vlm_tokens if vlm_tokens > 0 else len(vlm_routed_fields) * 180

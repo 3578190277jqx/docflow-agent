@@ -1075,3 +1075,112 @@ table.eval-table th { color: var(--text-muted); font-size: 11px; }
   padding: 8px 0;
   border-bottom: 1px solid var(--border);
 }
+
+/* ---------- Batch Upload Progress Bar ---------- */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border-glow);
+  font-size: 12px;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.batch-track {
+  flex: 1;
+  max-width: 240px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.batch-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  border-radius: 999px;
+  animation: batchPulse 1.1s ease-in-out infinite;
+  width: 68%;
+}
+@keyframes batchPulse {
+  0% { transform: translateX(-40%); }
+  50% { transform: translateX(45%); }
+  100% { transform: translateX(-40%); }
+}
+
+/* ---------- Multi-Line Table ---------- */
+.multiline-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.multiline-table th {
+  text-align: left;
+  padding: 5px 6px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.multiline-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.multiline-table tr {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.multiline-table tbody tr:hover {
+  background: var(--accent-soft);
+}
+.multiline-table tbody tr.row-err {
+  background: var(--err-bg);
+}
+.multiline-table tbody tr.row-err td:last-child {
+  color: var(--err-text);
+  font-weight: 700;
+}
+.multiline-table tbody tr.row-ok td:last-child {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+/* ---------- LangSmith-style Span Waterfall ---------- */
+.waterfall-row {
+  display: grid;
+  grid-template-columns: 145px 1fr 56px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 7px;
+  font-size: 11px;
+}
+.waterfall-name {
+  color: var(--text-strong);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.waterfall-track {
+  position: relative;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.waterfall-bar {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  min-width: 6px;
+  transition: width 0.25s ease;
+}
+.waterfall-bar.ok { background: linear-gradient(90deg, #0284c7, #10b981); }
+.waterfall-bar.warn { background: linear-gradient(90deg, #d97706, #fbbf24); }
+.waterfall-bar.error { background: linear-gradient(90deg, #e11d48, #fb7185); }
+.waterfall-dur {
+  text-align: right;
+  color: var(--text-muted);
+}

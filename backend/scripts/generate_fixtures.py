@@ -237,6 +237,60 @@ FIXTURE_SPECS = [
             "inspector": "M. Sun (QA-01)",
         },
     },
+    # --- Multi-Line Table Fixtures ---
+    {
+        "id": "cb_inv_multiline_07",
+        "title": "CB-07 Multi-SKU Invoice (Line 2 Error)",
+        "doc_type": "crossborder_invoice",
+        "filename": "cb_inv_multiline_07.pdf",
+        "expected_decision": "awaiting_approval",
+        "expected_anomaly": True,
+        "description": "3-SKU invoice where Line 2 calculates 100 x 12.00 = 1200.00 but states 1350.00.",
+        "fields": {
+            "invoice_no": "INV-2026-9007",
+            "po_number": "PO-2026-8807",
+            "supplier": "Shenzhen GlobalLink Supply",
+            "currency": "USD",
+            "hs_code": "85183000",
+            "sku": "MULTI-SKU",
+            "quantity": "350",
+            "unit_price": "0.00",
+            "total_amount": "6250.00",
+            "gross_weight": "165.0",
+            "net_weight": "149.0",
+            "incoterms": "FOB Shenzhen",
+        },
+        "line_rows": [
+            "ITEM-1 | SKU-BT-400 | 200 | 18.50 | 3700.00",
+            "ITEM-2 | SKU-HM-210 | 100 | 12.00 | 1350.00",
+            "ITEM-3 | SKU-PK-905 | 50 | 24.00 | 1200.00",
+        ],
+    },
+    {
+        "id": "mfg_iqc_multiline_07",
+        "title": "MFG-07 Multi-Checkpoint IQC (CHK-2 Fail)",
+        "doc_type": "manufacturing_iqc",
+        "filename": "mfg_iqc_multiline_07.pdf",
+        "expected_decision": "awaiting_approval",
+        "expected_anomaly": True,
+        "description": "3-checkpoint IQC sheet where Bore Depth CHK-2 (25.24mm) exceeds [24.90, 25.10].",
+        "fields": {
+            "report_no": "IQC-2026-507",
+            "lot_no": "LOT-202612-M07",
+            "part_no": "PN-SHAFT-12MM",
+            "supplier": "Suzhou Precision Metal Co.",
+            "sample_size": "100",
+            "defect_qty": "1",
+            "measured_value": "12.01",
+            "spec_range": "11.95 - 12.05 mm",
+            "inspector": "Q. Zhou (QA-05)",
+        },
+        "checkpoint_rows": [
+            "CHK-1 | Outer Diameter | 11.95 - 12.05 | 12.01",
+            "CHK-2 | Bore Depth | 24.90 - 25.10 | 25.24",
+            "CHK-3 | Chamfer Width | 0.95 - 1.05 | 1.00",
+        ],
+    },
 ]
 
 
@@ -293,7 +347,7 @@ def _draw_table_row(
     c.drawString(x + 12 + label_w + 8, y + 9, val)
 
 
-def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
+def _render_invoice_pdf(path: Path, f: dict[str, str], line_rows: list[str] | None = None) -> None:
     c = canvas.Canvas(str(path), pagesize=A4)
     w, h = A4
 
@@ -356,6 +410,25 @@ def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
         y -= 28
         _draw_table_row(c, 42, y, w - 84, 28, label, val, idx % 2 == 1)
 
+    if line_rows:
+        y -= 38
+        c.setFillColor(colors.HexColor("#0369a1"))
+        c.rect(42, y, w - 84, 22, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(52, y + 6, "3. SKU LINE-ITEM BREAKDOWN (ROW | SKU | QTY | UNIT PRICE | LINE TOTAL)")
+        for idx, row_text in enumerate(line_rows):
+            y -= 24
+            if idx % 2 == 1:
+                c.setFillColor(colors.HexColor("#f8fafc"))
+                c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+            c.setStrokeColor(colors.HexColor("#cbd5e1"))
+            c.setLineWidth(0.7)
+            c.rect(42, y, w - 84, 24, fill=0, stroke=1)
+            c.setFillColor(colors.HexColor("#0f172a"))
+            c.setFont("Courier", 9.5)
+            c.drawString(52, y + 7, row_text)
+
     # Exporter Declaration + Red Vector Stamp
     y -= 68
     c.setStrokeColor(colors.HexColor("#cbd5e1"))
@@ -378,7 +451,7 @@ def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
     c.save()
 
 
-def _render_iqc_pdf(path: Path, f: dict[str, str]) -> None:
+def _render_iqc_pdf(path: Path, f: dict[str, str], checkpoint_rows: list[str] | None = None) -> None:
     c = canvas.Canvas(str(path), pagesize=A4)
     w, h = A4
 
@@ -437,6 +510,25 @@ def _render_iqc_pdf(path: Path, f: dict[str, str]) -> None:
         y -= 30
         _draw_table_row(c, 42, y, w - 84, 30, label, val, idx % 2 == 1)
 
+    if checkpoint_rows:
+        y -= 40
+        c.setFillColor(colors.HexColor("#0f766e"))
+        c.rect(42, y, w - 84, 22, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(52, y + 6, "3. MULTI-POINT INSPECTION MATRIX (ID | CHECKPOINT | SPEC mm | MEASURED mm)")
+        for idx, row_text in enumerate(checkpoint_rows):
+            y -= 24
+            if idx % 2 == 1:
+                c.setFillColor(colors.HexColor("#f8fafc"))
+                c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+            c.setStrokeColor(colors.HexColor("#cbd5e1"))
+            c.setLineWidth(0.7)
+            c.rect(42, y, w - 84, 24, fill=0, stroke=1)
+            c.setFillColor(colors.HexColor("#0f172a"))
+            c.setFont("Courier", 9.5)
+            c.drawString(52, y + 7, row_text)
+
     # QA Lab Footer & Vector Inspection Stamp
     y -= 78
     c.setStrokeColor(colors.HexColor("#cbd5e1"))
@@ -478,9 +570,9 @@ def generate_all() -> None:
     for spec in FIXTURE_SPECS:
         out_path = FIXTURES_DIR / spec["filename"]
         if spec["doc_type"] == "crossborder_invoice":
-            _render_invoice_pdf(out_path, spec["fields"])
+            _render_invoice_pdf(out_path, spec["fields"], spec.get("line_rows"))
         else:
-            _render_iqc_pdf(out_path, spec["fields"])
+            _render_iqc_pdf(out_path, spec["fields"], spec.get("checkpoint_rows"))
 
         gt = dict(spec["fields"])
         gt.update(spec.get("ground_truth_overrides", {}))
