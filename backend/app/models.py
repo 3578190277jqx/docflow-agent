@@ -113,6 +113,7 @@ class WorkflowRun(BaseModel):
     line_items: list[LineItem] = Field(default_factory=list)
     issues: list[ValidationIssue] = Field(default_factory=list)
     parse_meta: ParseMetadata
+    master_snapshot: dict[str, Any] | None = None
     mcp_calls: list[McpCallRecord] = Field(default_factory=list)
     audit_events: list[AuditEvent] = Field(default_factory=list)
     created_at: str

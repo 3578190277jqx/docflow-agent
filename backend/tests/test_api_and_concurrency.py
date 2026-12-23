@@ -152,3 +152,32 @@ def test_mcp_server_registers_all_four_standard_tools() -> None:
         "mes_dispatch_iqc",
     }
     assert expected.issubset(registered)
+
+
+def test_sse_streaming_endpoint_emits_all_five_stages_and_master_snapshot(tmp_path: Path) -> None:
+    import json
+
+    client = _setup_isolated_app(tmp_path)
+
+    for fixture_id, expected_parser, expected_master_key in [
+        ("cb_inv_qty_mismatch_04", "layout_deterministic", "expected_qty"),
+        ("mfg_iqc_scan_ocr_06", "rapidocr_onnx", "spec_max"),
+    ]:
+        with client.stream("POST", f"/api/fixtures/{fixture_id}/ingest/stream") as resp:
+            assert resp.status_code == 200
+            assert "text/event-stream" in resp.headers.get("content-type", "")
+            events = []
+            for line in resp.iter_lines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        stages = [e["stage"] for e in events]
+        assert stages == ["ingest", "parse", "mcp_lookup", "validate", "decision"]
+        assert events[1]["parser_mode"] == expected_parser
+        complete_ev = events[-1]
+        assert complete_ev["event"] == "complete"
+        run = complete_ev["run"]
+        assert run["status"] == "awaiting_approval"
+        assert run["master_snapshot"] is not None
+        assert expected_master_key in run["master_snapshot"]
+

@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     line_items_json TEXT NOT NULL,
     issues_json TEXT NOT NULL,
     parse_meta_json TEXT NOT NULL,
+    master_snapshot_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -154,6 +155,12 @@ class Database:
         conn = self._connect()
         try:
             conn.executescript(SCHEMA_SQL)
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(workflow_runs)").fetchall()
+            }
+            if "master_snapshot_json" not in cols:
+                conn.execute("ALTER TABLE workflow_runs ADD COLUMN master_snapshot_json TEXT")
         finally:
             conn.close()
         with self.transaction() as conn:
@@ -261,8 +268,8 @@ class Database:
                     run_id, doc_type, filename, pdf_path, status, version,
                     requires_human_approval, approval_reason,
                     fields_json, line_items_json, issues_json, parse_meta_json,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    master_snapshot_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run.run_id,
@@ -277,6 +284,9 @@ class Database:
                     json.dumps([i.model_dump() for i in run.line_items], ensure_ascii=False),
                     json.dumps([i.model_dump() for i in run.issues], ensure_ascii=False),
                     json.dumps(run.parse_meta.model_dump(), ensure_ascii=False),
+                    json.dumps(run.master_snapshot, ensure_ascii=False)
+                    if run.master_snapshot is not None
+                    else None,
                     run.created_at,
                     run.updated_at,
                 ),
@@ -425,6 +435,9 @@ class Database:
             line_items=[LineItem(**x) for x in json.loads(row["line_items_json"])],
             issues=[ValidationIssue(**x) for x in json.loads(row["issues_json"])],
             parse_meta=ParseMetadata(**json.loads(row["parse_meta_json"])),
+            master_snapshot=json.loads(row["master_snapshot_json"])
+            if "master_snapshot_json" in row.keys() and row["master_snapshot_json"]
+            else None,
             mcp_calls=[
                 McpCallRecord(
                     id=m["id"],

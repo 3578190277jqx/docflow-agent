@@ -221,7 +221,7 @@
     "filename": "cb_inv_scan_ocr_06.png",
     "expected_decision": "auto_dispatch",
     "expected_anomaly": false,
-    "description": "Pure raster PNG scan (no text layer); parsed offline via RapidOCR ONNX + BBox.",
+    "description": "Scanned paper PNG (no text layer); parsed offline via RapidOCR ONNX + BBox.",
     "ground_truth": {
       "invoice_no": "INV-2026-9001",
       "po_number": "PO-2026-8801",
@@ -244,7 +244,7 @@
     "filename": "mfg_iqc_scan_ocr_06.png",
     "expected_decision": "awaiting_approval",
     "expected_anomaly": true,
-    "description": "Pure raster PNG scan with 45.28mm out-of-tolerance defect caught via RapidOCR.",
+    "description": "Scanned paper PNG with 45.28mm out-of-tolerance defect caught via RapidOCR.",
     "ground_truth": {
       "report_no": "IQC-2026-502",
       "lot_no": "LOT-202612-B09",

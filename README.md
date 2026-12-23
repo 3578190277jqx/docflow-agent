@@ -13,7 +13,7 @@
 | **视觉模型路由（VLM）** | `httpx` · `Ollama Vision API` (`qwen2.5vl`) · `OpenAI-Compatible VLM` | 低置信度字段 / 纯扫描件分层路由、JSON Schema 强约束、本地代理隔离（`trust_env=False`）与超时优雅降级 |
 | **工具协议与外部集成** | `MCP v2 SDK (MCPServer)` | 标准 `stdio` MCP Server，封装 ERP/MES 查询与带 `idempotency_key` 的幂等回写工具 |
 | **存储与事务一致性** | `SQLite (WAL 模式)` · `BEGIN IMMEDIATE` · 乐观锁 `version` | 持久化工作流断点恢复、审计轨迹原子落库、并发/过期页面审批防重 |
-| **前端工作台** | `React 19` · `TypeScript` · `Vite` · `SVG BBox Overlay` · `Lucide` | 左右分栏审核台、字段/异常与原图坐标框双向联动高亮、字段人工修正、MCP 轨迹与 Eval 面板 |
+| **前端工作台** | `React 19` · `TypeScript` · `Vite` · `SSE Stream` · `SVG BBox Overlay` | 暗黑科技感 AI Agent 指挥台：顶部 5 节点流式进度 HUD、文档激光扫描动效、发光 BBox 双向高亮、ERP/MES 可视化 Diff 对账卡与公差仪表盘、终端风格实时日志流 |
 | **测试与评测** | `Pytest` · `httpx.MockTransport` · 自研 `Eval Benchmark` | 端到端单测、Mock VLM 路由/超时降级测试、Field Exact Match / Anomaly Recall / P95 / Token 节省量化报告 |
 
 ## 系统架构
@@ -36,19 +36,22 @@ flowchart LR
 
 ## 核心亮点
 
-1. **多模态坐标溯源（Visual BBox Grounding）**
-   - 使用 PyMuPDF 提取 PDF 版面词块坐标并渲染高清页面图像，前端通过 SVG 覆盖层实现**右侧字段/异常告警与左侧原图坐标框双向联动高亮**。
-   - 支持分层路由（Tiered Routing）：高置信度字段由确定性版面解析直接处理，仅低置信度/模糊字段路由至可选 VLM 复核，相比全页 VLM 显著降低 Token 成本。
-2. **双场景确定性规则引擎（绝不让 LLM 做算术或直接放行）**
+1. **暗黑科技感指挥台 + 真实 SSE 流式管线**
+   - 后端提供 `/ingest/stream` 真实 **Server-Sent Events** 流式接口，前端实时驱动 **5 节点流水线 HUD**（`INGEST → PARSE / OCR → MCP LOOKUP → RULE ENGINE → DECISION`）、文档**激光扫描动效**与**终端风格 MCP 实时遥测日志**。
+2. **高仿真单据 + 多模态坐标溯源（Visual BBox Grounding）**
+   - 内置 12 份高仿真单据（10 份 PDF + 2 份含扫描纸张颗粒感的纯图像 PNG），带边框表格、条形码与矢量印章（红章海关出口章 / 蓝章 IQC 质检章）。
+   - 三层解析：`PyMuPDF`（电子 PDF）→ `RapidOCR`（PaddleOCR ONNX 离线扫描图）→ 可选 `VLM` 分层兜底；SVG 覆盖层实现发光 BBox 与右侧字段/异常告警双向联动高亮及悬浮标签胶囊。
+3. **ERP/MES 可视化 Diff 对账与公差仪表盘**
+   - 右侧直观展示「单据提取值 vs ERP/MES 主数据预期值」逐项 Diff（高亮 `✗ DIFF` 差异行），制造业 IQC 场景自带 **Dimensional Tolerance Gauge 公差仪表盘**（绿色安全区 `[LSL, USL]` + 发光实测指针）。
+4. **双场景确定性规则引擎（绝不让 LLM 做算术或直接放行）**
    - **跨境电商商业发票 / 装箱单**：自动校验 `数量 × 单价 = 总金额`、毛重 ≥ 净重、HS Code 格式，并通过 MCP 查询模拟 ERP 采购订单完成 SKU/数量/单价/币种四维对账。
    - **制造业 IQC 来料质检单**：通过 MCP 查询模拟 MES 物料主数据，自动校验关键实测尺寸公差范围 `[spec_min, spec_max]` 与抽检不良率 `AQL` 上限。
-3. **持久化人工审批工作流（Durable HITL & 乐观锁防重）**
+5. **持久化人工审批工作流（Durable HITL & 乐观锁防重）**
    - 所有异常或低置信度单据在 SQLite WAL + `BEGIN IMMEDIATE` 事务中持久化挂起（跨进程重启可恢复）。
-   - 审核员可在前端修正提取字段并重新触发确定性校验；审批接口强制校验版本号 `version`，杜绝旧页面重复审批。
-4. **标准 MCP Server 集成（FastMCP）**
-   - 将 ERP 查单/回写（`erp_get_order`, `erp_sync_invoice`）与 MES 规格查询/异常派单（`mes_get_spec`, `mes_dispatch_iqc`）封装为标准 MCP 工具（支持独立 `stdio` 模式运行），所有外部写操作均带 `idempotency_key` 幂等保障与耗时追踪。
-5. **量化 Eval Benchmark 闭环**
-   - 内置 10 份由 ReportLab 合成的双场景真实排版 PDF（含正常单、算术错单、毛净重倒挂、ERP 数量差异、模糊扫描、尺寸超差、AQL 超标、未登记料号），一键输出字段准确率、异常拦截召回率、误报率、P95 延迟与 Token 节省对比报告（见 `docs/EVAL_REPORT.md`）。
+   - 审核员可在前端修正提取字段并重新触发确定性校验；审批接口强制校验版本号 `version`，杜绝旧页面重复审批与并发竞态。
+6. **标准 MCP Server 集成与量化 Eval Benchmark**
+   - 基于 MCP v2 SDK (`MCPServer`) 封装 `erp_get_order`, `erp_sync_invoice`, `mes_get_spec`, `mes_dispatch_iqc` 标准工具，写操作带 `idempotency_key` 幂等保障。
+   - 12 份混合单据 Eval Benchmark（见 `docs/EVAL_REPORT.md`）：Field Exact Match **99.2%**、Anomaly Recall **100.0%**、False Positive Rate **0.0%**、Token 节省 **99.4%**。
 
 ## 快速启动
 

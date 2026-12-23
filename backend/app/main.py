@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from app.db import ConflictError, Database, NotFoundError
 from app.models import ApprovalRequest, DocumentType, WorkflowRun
@@ -81,6 +82,68 @@ def ingest_fixture(fixture_id: str) -> WorkflowRun:
         pdf_path=pdf_path,
         filename=target["filename"],
         doc_type_hint=DocumentType(target["doc_type"]),
+    )
+
+
+def _sse_stream(events):
+    for ev in events:
+        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/fixtures/{fixture_id}/ingest/stream")
+def ingest_fixture_stream(fixture_id: str) -> StreamingResponse:
+    manifest = FIXTURES_DIR / "manifest.json"
+    if not manifest.exists():
+        raise HTTPException(status_code=404, detail="Fixtures not generated yet.")
+    items = json.loads(manifest.read_text(encoding="utf-8"))
+    target = next((x for x in items if x["id"] == fixture_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail=f"Fixture '{fixture_id}' not found.")
+    pdf_path = FIXTURES_DIR / target["filename"]
+    if not pdf_path.exists():
+        raise HTTPException(status_code=404, detail=f"PDF file missing: {target['filename']}")
+    return StreamingResponse(
+        _sse_stream(
+            engine.ingest_and_process_stream(
+                pdf_path=pdf_path,
+                filename=target["filename"],
+                doc_type_hint=DocumentType(target["doc_type"]),
+                pacing_delay_s=0.16,
+            )
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/documents/ingest/stream")
+async def ingest_document_stream(
+    file: UploadFile = File(...),
+    doc_type: DocumentType | None = Form(default=None),
+) -> StreamingResponse:
+    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+    if not file.filename or Path(file.filename).suffix.lower() not in allowed_ext:
+        raise HTTPException(
+            status_code=400, detail="Only PDF and image files (PNG/JPG/WEBP) are supported."
+        )
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 15MB limit.")
+    dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
+    dest.write_bytes(content)
+    return StreamingResponse(
+        _sse_stream(
+            engine.ingest_and_process_stream(
+                pdf_path=dest,
+                filename=file.filename,
+                doc_type_hint=doc_type,
+                pacing_delay_s=0.16,
+            )
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

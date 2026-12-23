@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import time
 import uuid
 from pathlib import Path
+from typing import Any, Iterator
 
 from app.db import ConflictError, Database
 from app.mcp_server import McpToolClient
@@ -20,7 +22,7 @@ from app.rules import validate_document
 
 
 class DocFlowEngine:
-    """Durable, versioned document workflow orchestrator with HITL and MCP dispatch."""
+    """Durable, versioned document workflow orchestrator with HITL, MCP dispatch, and SSE streaming."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -33,12 +35,49 @@ class DocFlowEngine:
         doc_type_hint: DocumentType | None = None,
         auto_dispatch_clean: bool = True,
     ) -> WorkflowRun:
+        final_run: WorkflowRun | None = None
+        for ev in self.ingest_and_process_stream(
+            pdf_path=pdf_path,
+            filename=filename,
+            doc_type_hint=doc_type_hint,
+            auto_dispatch_clean=auto_dispatch_clean,
+            pacing_delay_s=0.0,
+        ):
+            if ev["event"] == "complete":
+                final_run = WorkflowRun(**ev["run"])
+        assert final_run is not None
+        return final_run
+
+    def ingest_and_process_stream(
+        self,
+        pdf_path: str | Path,
+        filename: str,
+        doc_type_hint: DocumentType | None = None,
+        auto_dispatch_clean: bool = True,
+        pacing_delay_s: float = 0.16,
+    ) -> Iterator[dict[str, Any]]:
         run_id = f"run_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
         events: list[AuditEvent] = []
         mcp_calls: list[McpCallRecord] = []
 
-        # Step 1: Parse PDF with bbox grounding
+        # Stage 1: Ingest
+        t_ingest = time.perf_counter()
+        path_obj = Path(pdf_path)
+        size_kb = round(path_obj.stat().st_size / 1024, 1) if path_obj.exists() else 0.0
+        ingest_ms = round((time.perf_counter() - t_ingest) * 1000, 2)
+        yield {
+            "event": "stage",
+            "stage": "ingest",
+            "status": "done",
+            "message": f"Loaded {filename} ({size_kb} KB) into pipeline [{run_id}]",
+            "filename": filename,
+            "latency_ms": ingest_ms,
+        }
+        if pacing_delay_s > 0:
+            time.sleep(pacing_delay_s)
+
+        # Stage 2: Parse / OCR / Tiered VLM
         doc_type, fields, line_items, parse_meta = parse_pdf_document(pdf_path, doc_type_hint)
         events.append(
             AuditEvent(
@@ -56,25 +95,59 @@ class DocFlowEngine:
                 created_at=utc_now_iso(),
             )
         )
+        yield {
+            "event": "stage",
+            "stage": "parse",
+            "status": "done",
+            "parser_mode": parse_meta.parser_mode,
+            "field_count": len(fields),
+            "vlm_routed_fields": parse_meta.vlm_routed_fields,
+            "latency_ms": parse_meta.parse_latency_ms,
+            "estimated_tokens": parse_meta.estimated_tokens,
+        }
+        if pacing_delay_s > 0:
+            time.sleep(pacing_delay_s)
 
-        # Step 2: Query ERP or MES master data via MCP
+        # Stage 3: MCP Master Lookup
         fmap = {f.key: f for f in fields}
-        external_record = None
+        external_record: dict[str, Any] | None = None
+        lookup_tool = (
+            "erp_get_order"
+            if doc_type == DocumentType.CROSSBORDER_INVOICE
+            else "mes_get_spec"
+        )
+        lookup_ms = 0.0
         if doc_type == DocumentType.CROSSBORDER_INVOICE:
             po_number = fmap.get("po_number").value.strip() if fmap.get("po_number") else ""
             if po_number:
                 call = self.mcp.call("erp_get_order", {"po_number": po_number})
                 mcp_calls.append(call)
                 external_record = call.result.get("order")
+                lookup_ms = call.latency_ms
         else:
             part_no = fmap.get("part_no").value.strip() if fmap.get("part_no") else ""
             if part_no:
                 call = self.mcp.call("mes_get_spec", {"part_no": part_no})
                 mcp_calls.append(call)
                 external_record = call.result.get("spec")
+                lookup_ms = call.latency_ms
 
-        # Step 3: Deterministic validation
+        yield {
+            "event": "stage",
+            "stage": "mcp_lookup",
+            "status": "done",
+            "tool_name": lookup_tool,
+            "found": external_record is not None,
+            "master_snapshot": external_record,
+            "latency_ms": lookup_ms,
+        }
+        if pacing_delay_s > 0:
+            time.sleep(pacing_delay_s)
+
+        # Stage 4: Deterministic Validation
+        t_val = time.perf_counter()
         issues = validate_document(doc_type, fields, external_record)
+        val_ms = round((time.perf_counter() - t_val) * 1000, 2)
         has_blocking = any(i.severity in (Severity.ERROR, Severity.WARNING) for i in issues)
 
         events.append(
@@ -91,8 +164,18 @@ class DocFlowEngine:
                 created_at=utc_now_iso(),
             )
         )
+        yield {
+            "event": "stage",
+            "stage": "validate",
+            "status": "done",
+            "issues_count": len(issues),
+            "issue_codes": [i.code for i in issues],
+            "latency_ms": val_ms,
+        }
+        if pacing_delay_s > 0:
+            time.sleep(pacing_delay_s)
 
-        # Step 4: Route to durable HITL interrupt or auto-dispatch
+        # Stage 5: Durable Decision (HITL Interrupt or Auto-Dispatch)
         if has_blocking:
             status = WorkflowStatus.AWAITING_APPROVAL
             requires_approval = True
@@ -147,13 +230,19 @@ class DocFlowEngine:
             line_items=line_items,
             issues=issues,
             parse_meta=parse_meta,
+            master_snapshot=external_record,
             mcp_calls=mcp_calls,
             audit_events=events,
             created_at=now,
             updated_at=now,
         )
         self.db.save_new_run(run, str(Path(pdf_path).resolve()), events, mcp_calls)
-        return run
+        yield {
+            "event": "complete",
+            "stage": "decision",
+            "status": run.status.value,
+            "run": run.model_dump(),
+        }
 
     def submit_approval(self, run_id: str, req: ApprovalRequest) -> WorkflowRun:
         run, _ = self.db.get_run(run_id)
@@ -182,7 +271,6 @@ class DocFlowEngine:
         new_mcp_calls: list[McpCallRecord] = []
         new_events: list[AuditEvent] = []
 
-        # Re-fetch master record & re-run deterministic rules after any human edits
         external_record = None
         if run.doc_type == DocumentType.CROSSBORDER_INVOICE:
             po_no = fmap.get("po_number").value.strip() if fmap.get("po_number") else ""

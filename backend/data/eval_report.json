@@ -1,9 +1,9 @@
 {
   "total_documents": 12,
-  "field_exact_match": 1.0,
+  "field_exact_match": 0.9921,
   "anomaly_recall": 1.0,
   "false_positive_rate": 0.0,
-  "p95_latency_ms": 1983.79,
+  "p95_latency_ms": 2737.15,
   "tiered_avg_tokens": 15.0,
   "full_vlm_baseline_tokens": 2400,
   "token_savings_pct": 99.4,
@@ -21,7 +21,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 17.93,
+      "latency_ms": 16.54,
       "estimated_tokens": 0
     },
     {
@@ -33,7 +33,7 @@
       "issue_codes": [
         "ARITHMETIC_MISMATCH"
       ],
-      "latency_ms": 10.57,
+      "latency_ms": 10.72,
       "estimated_tokens": 0
     },
     {
@@ -57,7 +57,7 @@
       "issue_codes": [
         "ERP_QTY_MISMATCH"
       ],
-      "latency_ms": 10.1,
+      "latency_ms": 10.02,
       "estimated_tokens": 0
     },
     {
@@ -69,7 +69,7 @@
       "issue_codes": [
         "LOW_CONFIDENCE"
       ],
-      "latency_ms": 10.72,
+      "latency_ms": 10.14,
       "estimated_tokens": 180
     },
     {
@@ -79,7 +79,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 13.96,
+      "latency_ms": 15.48,
       "estimated_tokens": 0
     },
     {
@@ -91,7 +91,7 @@
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 9.36,
+      "latency_ms": 10.99,
       "estimated_tokens": 0
     },
     {
@@ -103,7 +103,7 @@
       "issue_codes": [
         "AQL_EXCEEDED"
       ],
-      "latency_ms": 8.98,
+      "latency_ms": 10.93,
       "estimated_tokens": 0
     },
     {
@@ -115,7 +115,7 @@
       "issue_codes": [
         "MES_SPEC_NOT_FOUND"
       ],
-      "latency_ms": 9.97,
+      "latency_ms": 10.76,
       "estimated_tokens": 0
     },
     {
@@ -125,17 +125,17 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 14.02,
+      "latency_ms": 14.16,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_scan_ocr_06",
       "doc_type": "crossborder_invoice",
-      "field_accuracy": 1.0,
+      "field_accuracy": 0.9167,
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 1983.79,
+      "latency_ms": 2737.15,
       "estimated_tokens": 0
     },
     {
@@ -147,7 +147,7 @@
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 1349.31,
+      "latency_ms": 2151.98,
       "estimated_tokens": 0
     }
   ]

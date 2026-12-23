@@ -1,5 +1,31 @@
 export type DocumentType = "crossborder_invoice" | "manufacturing_iqc";
 
+export type PipelineStage =
+  | "ingest"
+  | "parse"
+  | "mcp_lookup"
+  | "validate"
+  | "decision";
+
+export type StageStatus = "idle" | "running" | "done" | "warn" | "error";
+
+export interface StageState {
+  id: PipelineStage;
+  label: string;
+  sublabel: string;
+  status: StageStatus;
+  latencyMs?: number;
+  badge?: string;
+}
+
+export interface TerminalEntry {
+  id: string;
+  timestamp: string;
+  tag: "INGEST" | "PARSE" | "OCR" | "MCP" | "RULE" | "HITL" | "SYSTEM" | "ERROR";
+  message: string;
+  latencyMs?: number;
+}
+
 export interface BBox {
   page: number;
   x0: number;
@@ -68,6 +94,7 @@ export interface WorkflowRun {
   fields: ExtractedField[];
   issues: ValidationIssue[];
   parse_meta: ParseMetadata;
+  master_snapshot?: Record<string, unknown> | null;
   mcp_calls: McpCallRecord[];
   audit_events: AuditEvent[];
   created_at: string;

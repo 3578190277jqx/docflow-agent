@@ -1,11 +1,17 @@
-"""Generate realistic synthetic PDF documents for Cross-Border & Manufacturing scenarios."""
+"""Generate realistic synthetic PDF & scanned PNG documents for Cross-Border & Manufacturing scenarios.
+
+Includes structured bordered tables, vector stamps/seals, 1D barcodes, and subtle scanned paper texture.
+"""
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
+import numpy as np
 import pymupdf as fitz
+from PIL import Image
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
@@ -234,23 +240,91 @@ FIXTURE_SPECS = [
 ]
 
 
+def _draw_barcode(c: canvas.Canvas, x: float, y: float, seed_text: str) -> None:
+    c.saveState()
+    c.setFillColor(colors.HexColor("#0f172a"))
+    cursor = x
+    for i, ch in enumerate(seed_text * 3):
+        bar_w = 1.2 + (ord(ch) % 3) * 0.9
+        if i % 2 == 0:
+            c.rect(cursor, y, bar_w, 26, fill=1, stroke=0)
+        cursor += bar_w + 1.1
+        if cursor > x + 130:
+            break
+    c.setFont("Courier", 7)
+    c.drawString(x, y - 9, f"*{seed_text}*")
+    c.restoreState()
+
+
+def _draw_vector_stamp(
+    c: canvas.Canvas, cx: float, cy: float, title: str, subtitle: str, hex_color: str
+) -> None:
+    c.saveState()
+    c.translate(cx, cy)
+    c.rotate(14)
+    c.setStrokeColor(colors.HexColor(hex_color))
+    c.setFillColor(colors.HexColor(hex_color))
+    c.setLineWidth(2.2)
+    c.ellipse(-62, -32, 62, 32, stroke=1, fill=0)
+    c.setLineWidth(0.9)
+    c.ellipse(-56, -26, 56, 26, stroke=1, fill=0)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawCentredString(0, 4, title)
+    c.setFont("Helvetica", 7.5)
+    c.drawCentredString(0, -10, subtitle)
+    c.restoreState()
+
+
+def _draw_table_row(
+    c: canvas.Canvas, x: float, y: float, w: float, h: float, label: str, val: str, alt: bool
+) -> None:
+    if alt:
+        c.setFillColor(colors.HexColor("#f8fafc"))
+        c.rect(x, y, w, h, fill=1, stroke=0)
+    c.setStrokeColor(colors.HexColor("#cbd5e1"))
+    c.setLineWidth(0.7)
+    c.rect(x, y, w, h, fill=0, stroke=1)
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(x + 12, y + 9, label)
+    label_w = c.stringWidth(label, "Helvetica-Bold", 10.5)
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont("Helvetica", 10.5)
+    c.drawString(x + 12 + label_w + 8, y + 9, val)
+
+
 def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
     c = canvas.Canvas(str(path), pagesize=A4)
     w, h = A4
 
-    # Header bar
-    c.setFillColor(colors.HexColor("#0f4c81"))
-    c.rect(0, h - 78, w, 78, fill=1, stroke=0)
-    c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 18)
-    c.drawString(42, h - 42, "COMMERCIAL INVOICE & PACKING LIST")
-    c.setFont("Helvetica", 10)
-    c.drawString(42, h - 60, "Cross-Border Trade Fulfillment Document (Synthetic Fixture)")
+    # Top industrial dark-navy header
+    c.setFillColor(colors.HexColor("#0b192c"))
+    c.rect(0, h - 92, w, 92, fill=1, stroke=0)
+    c.setFillColor(colors.HexColor("#38bdf8"))
+    c.rect(0, h - 96, w, 4, fill=1, stroke=0)
 
-    # Metadata block
-    c.setFillColor(colors.HexColor("#111827"))
-    y = h - 115
-    rows = [
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 15.5)
+    c.drawString(42, h - 40, "COMMERCIAL INVOICE & PACKING LIST")
+    c.setFont("Helvetica", 8.5)
+    c.setFillColor(colors.HexColor("#cbd5e1"))
+    c.drawString(42, h - 59, "CROSS-BORDER CUSTOMS CLEARANCE & ERP RECONCILIATION")
+    c.drawString(42, h - 74, "ISSUED ELECTRONICALLY · SYNTHETIC BENCHMARK FIXTURE")
+
+    # Right header barcode box
+    c.setFillColor(colors.white)
+    c.roundRect(w - 190, h - 80, 152, 56, 4, fill=1, stroke=0)
+    _draw_barcode(c, w - 180, h - 62, f["invoice_no"])
+
+    # Section 1: Shipment & Trade Header Table
+    y = h - 130
+    c.setFillColor(colors.HexColor("#0f4c81"))
+    c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(52, y + 7, "1. SHIPMENT & TRADE METADATA")
+
+    header_rows = [
         ("Invoice No.:", f["invoice_no"]),
         ("PO Number:", f["po_number"]),
         ("Supplier:", f["supplier"]),
@@ -258,20 +332,17 @@ def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
         ("Incoterms:", f["incoterms"]),
         ("HS Code:", f["hs_code"]),
     ]
-    for label, val in rows:
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(42, y, f"{label} {val}")
-        y -= 24
+    for idx, (label, val) in enumerate(header_rows):
+        y -= 28
+        _draw_table_row(c, 42, y, w - 84, 28, label, val, idx % 2 == 1)
 
-    # Divider
-    y -= 10
-    c.setStrokeColor(colors.HexColor("#cbd5e1"))
-    c.line(42, y, w - 42, y)
-    y -= 28
-
-    c.setFont("Helvetica-Bold", 12)
-    c.drawString(42, y, "Line Item & Customs Weight Summary")
-    y -= 26
+    # Section 2: Line Item & Customs Valuation Table
+    y -= 44
+    c.setFillColor(colors.HexColor("#0f4c81"))
+    c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(52, y + 7, "2. LINE ITEM VALUATION & CUSTOMS WEIGHT DECLARATION")
 
     item_rows = [
         ("SKU:", f["sku"]),
@@ -281,14 +352,29 @@ def _render_invoice_pdf(path: Path, f: dict[str, str]) -> None:
         ("Gross Weight (kg):", f["gross_weight"]),
         ("Net Weight (kg):", f["net_weight"]),
     ]
-    for label, val in item_rows:
-        c.setFont("Helvetica", 11)
-        c.drawString(42, y, f"{label} {val}")
-        y -= 24
+    for idx, (label, val) in enumerate(item_rows):
+        y -= 28
+        _draw_table_row(c, 42, y, w - 84, 28, label, val, idx % 2 == 1)
 
-    c.setFont("Helvetica-Oblique", 9)
+    # Exporter Declaration + Red Vector Stamp
+    y -= 68
+    c.setStrokeColor(colors.HexColor("#cbd5e1"))
+    c.setFillColor(colors.HexColor("#f8fafc"))
+    c.roundRect(42, y, w - 84, 52, 4, fill=1, stroke=1)
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(54, y + 34, "EXPORTER DECLARATION:")
+    c.setFont("Helvetica", 8.5)
+    c.drawString(
+        54,
+        y + 18,
+        "We hereby certify that the goods, quantities, weights, and values declared on this invoice are true and correct.",
+    )
+    _draw_vector_stamp(c, w - 135, y + 26, "EXPORT VERIFIED", "CUSTOMS SEAL · CN", "#dc2626")
+
+    c.setFont("Helvetica-Oblique", 8.5)
     c.setFillColor(colors.HexColor("#64748b"))
-    c.drawString(42, 48, "Generated by DocFlow-Agent synthetic benchmark suite.")
+    c.drawString(42, 42, "DocFlow-Agent High-Fidelity Fixture · Page 1 of 1")
     c.save()
 
 
@@ -296,35 +382,49 @@ def _render_iqc_pdf(path: Path, f: dict[str, str]) -> None:
     c = canvas.Canvas(str(path), pagesize=A4)
     w, h = A4
 
-    c.setFillColor(colors.HexColor("#1e293b"))
-    c.rect(0, h - 78, w, 78, fill=1, stroke=0)
-    c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 18)
-    c.drawString(42, h - 42, "INCOMING QUALITY CONTROL (IQC) REPORT")
-    c.setFont("Helvetica", 10)
-    c.drawString(42, h - 60, "Manufacturing Receiving & Tolerance Verification (Synthetic Fixture)")
+    # Top industrial slate-emerald header
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.rect(0, h - 92, w, 92, fill=1, stroke=0)
+    c.setFillColor(colors.HexColor("#10b981"))
+    c.rect(0, h - 96, w, 4, fill=1, stroke=0)
 
-    c.setFillColor(colors.HexColor("#111827"))
-    y = h - 118
-    rows = [
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 15)
+    c.drawString(42, h - 40, "INCOMING QUALITY CONTROL (IQC) REPORT")
+    c.setFont("Helvetica", 8.5)
+    c.setFillColor(colors.HexColor("#cbd5e1"))
+    c.drawString(42, h - 59, "RECEIVING INSPECTION · ISO 2859-1 AQL & TOLERANCE SHEET")
+    c.drawString(42, h - 74, "MES INBOUND QUALITY GATE · SYNTHETIC BENCHMARK FIXTURE")
+
+    c.setFillColor(colors.white)
+    c.roundRect(w - 190, h - 80, 152, 56, 4, fill=1, stroke=0)
+    _draw_barcode(c, w - 180, h - 62, f["report_no"])
+
+    # Section 1: Material & Lot Identification
+    y = h - 134
+    c.setFillColor(colors.HexColor("#1e293b"))
+    c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(52, y + 7, "1. MATERIAL & BATCH IDENTIFICATION")
+
+    id_rows = [
         ("Report No.:", f["report_no"]),
         ("Lot No.:", f["lot_no"]),
         ("Part No.:", f["part_no"]),
         ("Supplier:", f["supplier"]),
     ]
-    for label, val in rows:
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(42, y, f"{label} {val}")
-        y -= 26
+    for idx, (label, val) in enumerate(id_rows):
+        y -= 30
+        _draw_table_row(c, 42, y, w - 84, 30, label, val, idx % 2 == 1)
 
-    y -= 10
-    c.setStrokeColor(colors.HexColor("#cbd5e1"))
-    c.line(42, y, w - 42, y)
-    y -= 28
-
-    c.setFont("Helvetica-Bold", 12)
-    c.drawString(42, y, "Sampling & Dimensional Inspection")
-    y -= 26
+    # Section 2: Sampling & Dimensional Measurement
+    y -= 48
+    c.setFillColor(colors.HexColor("#1e293b"))
+    c.rect(42, y, w - 84, 24, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(52, y + 7, "2. AQL SAMPLING & CRITICAL DIMENSION VERIFICATION")
 
     qa_rows = [
         ("Sample Size:", f["sample_size"]),
@@ -333,15 +433,43 @@ def _render_iqc_pdf(path: Path, f: dict[str, str]) -> None:
         ("Spec Range:", f["spec_range"]),
         ("Inspector:", f["inspector"]),
     ]
-    for label, val in qa_rows:
-        c.setFont("Helvetica", 11)
-        c.drawString(42, y, f"{label} {val}")
-        y -= 26
+    for idx, (label, val) in enumerate(qa_rows):
+        y -= 30
+        _draw_table_row(c, 42, y, w - 84, 30, label, val, idx % 2 == 1)
 
-    c.setFont("Helvetica-Oblique", 9)
+    # QA Lab Footer & Vector Inspection Stamp
+    y -= 78
+    c.setStrokeColor(colors.HexColor("#cbd5e1"))
+    c.setFillColor(colors.HexColor("#f8fafc"))
+    c.roundRect(42, y, w - 84, 58, 4, fill=1, stroke=1)
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(54, y + 38, "QUALITY LAB INSTRUMENT CALIBRATION:")
+    c.setFont("Helvetica", 8.5)
+    c.drawString(
+        54,
+        y + 20,
+        "Measured with Mitutoyo Digital Micrometer (Calibrated 2026-Q4). Disposition pending MES rule validation.",
+    )
+    _draw_vector_stamp(c, w - 135, y + 29, "IQC LAB SEAL", "MES QA GATE · OK", "#0284c7")
+
+    c.setFont("Helvetica-Oblique", 8.5)
     c.setFillColor(colors.HexColor("#64748b"))
-    c.drawString(42, 48, "Generated by DocFlow-Agent synthetic benchmark suite.")
+    c.drawString(42, 42, "DocFlow-Agent High-Fidelity Fixture · Page 1 of 1")
     c.save()
+
+
+def _apply_subtle_scan_texture(png_bytes: bytes) -> bytes:
+    """Add light warm-paper tint & subtle scanner grain so raster fixtures look genuinely scanned."""
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        arr = np.array(img.convert("RGB"), dtype=np.int16)
+        rng = np.random.default_rng(42)
+        noise = rng.integers(-3, 4, size=arr.shape, dtype=np.int16)
+        # Warm slight off-white scanner tint + fine grain
+        tinted = np.clip(arr + noise - np.array([2, 1, 3], dtype=np.int16), 0, 255).astype(np.uint8)
+        out = io.BytesIO()
+        Image.fromarray(tinted).save(out, format="PNG")
+        return out.getvalue()
 
 
 def generate_all() -> None:
@@ -376,14 +504,14 @@ def generate_all() -> None:
             "cb_inv_scan_ocr_06",
             "CB-06 Scanned PNG Invoice (RapidOCR)",
             "cb_inv_scan_ocr_06.png",
-            "Pure raster PNG scan (no text layer); parsed offline via RapidOCR ONNX + BBox.",
+            "Scanned paper PNG (no text layer); parsed offline via RapidOCR ONNX + BBox.",
         ),
         (
             "mfg_iqc_tolerance_02",
             "mfg_iqc_scan_ocr_06",
             "MFG-06 Scanned PNG IQC Out-of-Spec (RapidOCR)",
             "mfg_iqc_scan_ocr_06.png",
-            "Pure raster PNG scan with 45.28mm out-of-tolerance defect caught via RapidOCR.",
+            "Scanned paper PNG with 45.28mm out-of-tolerance defect caught via RapidOCR.",
         ),
     ]
     by_id = {m["id"]: m for m in manifest}
@@ -392,7 +520,8 @@ def generate_all() -> None:
         doc = fitz.open(str(FIXTURES_DIR / src["filename"]))
         try:
             pix = doc[0].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
-            (FIXTURES_DIR / png_name).write_bytes(pix.tobytes("png"))
+            scanned_png = _apply_subtle_scan_texture(pix.tobytes("png"))
+            (FIXTURES_DIR / png_name).write_bytes(scanned_png)
         finally:
             doc.close()
         manifest.append(
@@ -411,7 +540,7 @@ def generate_all() -> None:
     (FIXTURES_DIR / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    print(f"Generated {len(manifest)} fixtures (10 PDFs + 2 scanned PNGs) in {FIXTURES_DIR}")
+    print(f"Generated {len(manifest)} high-fidelity fixtures (10 PDFs + 2 scanned PNGs) in {FIXTURES_DIR}")
 
 
 if __name__ == "__main__":
