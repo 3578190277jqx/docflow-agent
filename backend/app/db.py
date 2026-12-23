@@ -480,3 +480,28 @@ class Database:
             return [self._hydrate_run(conn, r) for r in rows]
         finally:
             conn.close()
+
+    def list_erp_orders(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM erp_orders ORDER BY po_number ASC").fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def list_mes_specs(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM mes_specs ORDER BY part_no ASC").fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def reset_runs(self) -> int:
+        with self.transaction() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0]
+            conn.execute("DELETE FROM audit_events")
+            conn.execute("DELETE FROM mcp_calls")
+            conn.execute("DELETE FROM external_dispatches")
+            conn.execute("DELETE FROM workflow_runs")
+            return int(count)

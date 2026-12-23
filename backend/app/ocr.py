@@ -8,6 +8,7 @@ and per-line OCR confidence scores.
 from __future__ import annotations
 
 import io
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +31,18 @@ class OcrLineBox:
 
 def _clamp01(v: float) -> float:
     return max(0.0, min(1.0, round(v, 4)))
+
+
+def normalize_ocr_text(text: str) -> str:
+    """Fix common PaddleOCR spacing artifacts around punctuation without altering data."""
+    s = re.sub(r"\s+", " ", text).strip()
+    # Fix numeric range spacing: "44.90 -45.10" or "44.90- 45.10" -> "44.90 - 45.10"
+    s = re.sub(r"(\d+\.\d+)\s*-\s*(\d+\.\d+)", r"\1 - \2", s)
+    # Fix initials spacing: "W.Zhang" -> "W. Zhang"
+    s = re.sub(r"\b([A-Z])\.([A-Z][a-z]+)", r"\1. \2", s)
+    # Fix missing space before opening parenthesis: "Zhang(QA-02)" -> "Zhang (QA-02)"
+    s = re.sub(r"([A-Za-z0-9])\(", r"\1 (", s)
+    return s
 
 
 def get_ocr_engine() -> Any:
@@ -85,7 +98,7 @@ def run_ocr_on_png(png_bytes: bytes, page_num: int = 1) -> list[OcrLineBox]:
     lines: list[OcrLineBox] = []
     for grp in grouped:
         grp.sort(key=lambda x: x[1])
-        merged_text = " ".join(x[2] for x in grp).strip()
+        merged_text = normalize_ocr_text(" ".join(x[2] for x in grp))
         min_conf = min(x[3] for x in grp)
         merged_bbox = BBox(
             page=page_num,

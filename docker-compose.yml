@@ -1,0 +1,31 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DOCFLOW_DB_PATH=/app/data/docflow.sqlite3
+      - DOCFLOW_VLM_PROVIDER=${DOCFLOW_VLM_PROVIDER:-none}
+      - DOCFLOW_VLM_BASE_URL=${DOCFLOW_VLM_BASE_URL:-http://host.docker.internal:11434}
+      - DOCFLOW_VLM_MODEL=${DOCFLOW_VLM_MODEL:-qwen2.5vl:7b}
+      - DOCFLOW_VLM_API_KEY=${DOCFLOW_VLM_API_KEY:-}
+    volumes:
+      - docflow_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  docflow_data:

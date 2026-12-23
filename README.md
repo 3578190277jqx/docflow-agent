@@ -1,5 +1,7 @@
 # DocFlow-Agent — 多模态单据解析与自动化审批工作流引擎
 
+[![CI](https://github.com/3578190277jqx/docflow-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/3578190277jqx/docflow-agent/actions/workflows/ci.yml)
+
 面向 **跨境电商供应链单据** 与 **制造业 IQC 来料质检** 双场景的 AI 应用工程系统：将非结构化 PDF/图像单据解析为带**归一化坐标框（Bounding Box）溯源**的结构化字段，结合**确定性业务规则校验**、**持久化人工审批（HITL + 乐观锁）**、**标准 MCP Server 工具接入**以及**量化 Eval Benchmark**，完整隔离模型不确定性与核心业务写操作。
 
 ## 技术栈（Tech Stack）
@@ -56,7 +58,14 @@ flowchart LR
 .\start.ps1
 ```
 
-### 方式二：手动启动
+### 方式二：Docker Compose 生产式启动
+
+```bash
+docker compose up --build -d
+# 访问前端工作台：http://127.0.0.1:5173
+```
+
+### 方式三：手动启动
 
 ```powershell
 # 1. 安装后端依赖、生成 10 份合成 PDF 单据并运行 Eval 评测

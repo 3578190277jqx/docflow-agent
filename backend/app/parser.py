@@ -184,21 +184,23 @@ def parse_pdf_document(
         finally:
             doc.close()
 
-    # Layer 2: If uploaded image or scanned PDF with no text layer, run local RapidOCR (ONNX)
+    # Layer 2: If uploaded image or scanned PDF with no text layer, run local RapidOCR (ONNX) across all pages
     used_ocr = False
     if not lines and enable_ocr:
-        png_for_ocr = render_pdf_page_png(path, page_num=1, zoom=2.0)
-        ocr_lines = run_ocr_on_png(png_for_ocr, page_num=1)
-        lines = [
-            TextLineBox(
-                page=ol.page,
-                text=ol.text,
-                bbox=ol.bbox,
-                words=ol.words,
-                ocr_confidence=ol.confidence,
+        lines = []
+        for pno in range(1, page_count + 1):
+            png_for_ocr = render_pdf_page_png(path, page_num=pno, zoom=2.0)
+            ocr_lines = run_ocr_on_png(png_for_ocr, page_num=pno)
+            lines.extend(
+                TextLineBox(
+                    page=ol.page,
+                    text=ol.text,
+                    bbox=ol.bbox,
+                    words=ol.words,
+                    ocr_confidence=ol.confidence,
+                )
+                for ol in ocr_lines
             )
-            for ol in ocr_lines
-        ]
         used_ocr = True
 
     doc_type = detect_document_type(lines, doc_type_hint)

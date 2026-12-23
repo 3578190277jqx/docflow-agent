@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
+import time
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import ConflictError, Database, NotFoundError
@@ -19,6 +19,7 @@ DATA_DIR = Path(os.getenv("DOCFLOW_DATA_DIR", str(BASE_DIR / "data")))
 UPLOAD_DIR = DATA_DIR / "uploads"
 FIXTURES_DIR = BASE_DIR / "fixtures"
 EVAL_REPORT_PATH = DATA_DIR / "eval_report.json"
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -27,8 +28,8 @@ engine = DocFlowEngine(db)
 
 app = FastAPI(
     title="DocFlow-Agent API",
-    version="0.1.0",
-    description="Multimodal document extraction, deterministic validation, durable HITL approval, and MCP integration.",
+    version="0.2.0",
+    description="Multimodal document extraction (PyMuPDF + RapidOCR + VLM), deterministic validation, durable HITL approval, and MCP integration.",
 )
 
 app.add_middleware(
@@ -38,6 +39,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_observability_headers(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:10]}"
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+    return response
 
 
 @app.get("/health")
@@ -82,10 +94,30 @@ async def ingest_document(
         raise HTTPException(
             status_code=400, detail="Only PDF and image files (PNG/JPG/WEBP) are supported."
         )
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 15MB limit.")
     dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
-    with dest.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
+    dest.write_bytes(content)
     return engine.ingest_and_process(pdf_path=dest, filename=file.filename, doc_type_hint=doc_type)
+
+
+@app.post("/api/runs/reset")
+def reset_runs() -> dict[str, int]:
+    deleted = db.reset_runs()
+    return {"deleted_runs": deleted}
+
+
+@app.get("/api/master/erp")
+def list_erp_orders() -> list[dict]:
+    return db.list_erp_orders()
+
+
+@app.get("/api/master/mes")
+def list_mes_specs() -> list[dict]:
+    return db.list_mes_specs()
 
 
 @app.get("/api/runs", response_model=list[WorkflowRun])

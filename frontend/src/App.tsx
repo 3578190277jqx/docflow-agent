@@ -36,6 +36,7 @@ export default function App() {
   const [fixtures, setFixtures] = useState<FixtureItem[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [highlightedKeys, setHighlightedKeys] = useState<string[]>([]);
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [reviewComment, setReviewComment] = useState("");
@@ -100,10 +101,36 @@ export default function App() {
         nextEdits[f.key] = f.value;
       }
       setFieldEdits(nextEdits);
+      setCurrentPage(1);
       setHighlightedKeys([]);
       setReviewComment("");
     }
   }, [selectedRun?.run_id, selectedRun?.version]);
+
+  function focusFields(keys: string[]) {
+    setHighlightedKeys(keys);
+    if (selectedRun && keys.length > 0) {
+      const first = selectedRun.fields.find((f) => f.key === keys[0] && f.bbox);
+      if (first?.bbox && first.bbox.page !== currentPage) {
+        setCurrentPage(first.bbox.page);
+      }
+    }
+  }
+
+  async function handleResetDemo() {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/reset`, { method: "POST" });
+      if (!res.ok) throw new Error(await res.text());
+      setRuns([]);
+      setSelectedRunId(null);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleIngestFixture(fixtureId: string) {
     setBusy(true);
@@ -150,6 +177,18 @@ export default function App() {
 
   async function handleReview(decision: "approve" | "reject") {
     if (!selectedRun) return;
+    if (decision === "approve") {
+      const hasErrors = selectedRun.issues.some((i) => i.severity === "error");
+      const hasEdits = selectedRun.fields.some(
+        (f) => (fieldEdits[f.key] ?? f.value).trim() !== f.value.trim()
+      );
+      if (hasErrors && !hasEdits) {
+        const ok = window.confirm(
+          "This document still has unresolved ERROR-level validation issues without field edits. Force approve and dispatch via MCP anyway?"
+        );
+        if (!ok) return;
+      }
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -239,6 +278,10 @@ export default function App() {
 
           <button className="btn" onClick={openEvalModal}>
             <BarChart3 size={14} /> Eval Benchmark
+          </button>
+
+          <button className="btn" disabled={busy || runs.length === 0} onClick={handleResetDemo}>
+            Reset Demo
           </button>
         </div>
       </header>
@@ -331,10 +374,37 @@ export default function App() {
               Document Visual Grounding (Click or hover fields to highlight BBox)
             </span>
             {selectedRun && (
-              <span className="mono">
-                {selectedRun.parse_meta.parser_mode} · {selectedRun.parse_meta.parse_latency_ms}ms ·{" "}
-                {selectedRun.parse_meta.estimated_tokens} tok
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {selectedRun.parse_meta.page_count > 1 && (
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <button
+                      className="btn"
+                      style={{ padding: "2px 7px" }}
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    >
+                      Prev
+                    </button>
+                    <span className="mono">
+                      p.{currentPage}/{selectedRun.parse_meta.page_count}
+                    </span>
+                    <button
+                      className="btn"
+                      style={{ padding: "2px 7px" }}
+                      disabled={currentPage >= selectedRun.parse_meta.page_count}
+                      onClick={() =>
+                        setCurrentPage((p) => Math.min(selectedRun.parse_meta.page_count, p + 1))
+                      }
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+                <span className="mono">
+                  {selectedRun.parse_meta.parser_mode} · {selectedRun.parse_meta.parse_latency_ms}ms ·{" "}
+                  {selectedRun.parse_meta.estimated_tokens} tok
+                </span>
+              </div>
             )}
           </div>
 
@@ -342,8 +412,8 @@ export default function App() {
             {selectedRun ? (
               <div className="doc-stage">
                 <img
-                  src={`${API_BASE}/api/runs/${selectedRun.run_id}/pages/1`}
-                  alt={selectedRun.filename}
+                  src={`${API_BASE}/api/runs/${selectedRun.run_id}/pages/${currentPage}`}
+                  alt={`${selectedRun.filename} page ${currentPage}`}
                 />
                 <svg
                   className="bbox-overlay"
@@ -351,7 +421,7 @@ export default function App() {
                   preserveAspectRatio="none"
                 >
                   {selectedRun.fields.map((f) => {
-                    if (!f.bbox) return null;
+                    if (!f.bbox || f.bbox.page !== currentPage) return null;
                     const isFocused = highlightedKeys.includes(f.key);
                     const hasIssue = issueFieldSet.has(f.key);
                     const isLowConf = f.confidence < 0.85 && f.source !== "human_override";
@@ -381,7 +451,7 @@ export default function App() {
                         strokeWidth={isFocused ? 3.5 : 1.8}
                         rx={3}
                         style={{ cursor: "pointer" }}
-                        onMouseEnter={() => setHighlightedKeys([f.key])}
+                        onMouseEnter={() => focusFields([f.key])}
                         onMouseLeave={() => setHighlightedKeys([])}
                       >
                         <title>
@@ -438,7 +508,7 @@ export default function App() {
                       <div
                         key={`${issue.code}-${idx}`}
                         className={`issue-item ${issue.severity}`}
-                        onMouseEnter={() => setHighlightedKeys(issue.field_keys)}
+                        onMouseEnter={() => focusFields(issue.field_keys)}
                         onMouseLeave={() => setHighlightedKeys([])}
                       >
                         <div className="row-between">
@@ -478,7 +548,7 @@ export default function App() {
                         className={`field-row ${isFocused ? "active" : ""} ${
                           hasIssue ? "has-issue" : ""
                         }`}
-                        onMouseEnter={() => setHighlightedKeys([f.key])}
+                        onMouseEnter={() => focusFields([f.key])}
                         onMouseLeave={() => setHighlightedKeys([])}
                       >
                         <label style={{ fontWeight: 500, fontSize: 12 }}>
