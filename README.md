@@ -13,7 +13,7 @@
 | **视觉模型路由（VLM）** | `httpx` · `Ollama Vision API` (`qwen2.5vl`) · `OpenAI-Compatible VLM` | 低置信度字段 / 纯扫描件分层路由、JSON Schema 强约束、本地代理隔离（`trust_env=False`）与超时优雅降级 |
 | **工具协议与外部集成** | `MCP v2 SDK (MCPServer)` | 标准 `stdio` MCP Server，封装 ERP/MES 查询与带 `idempotency_key` 的幂等回写工具 |
 | **存储与事务一致性** | `SQLite (WAL 模式)` · `BEGIN IMMEDIATE` · 乐观锁 `version` | 持久化工作流断点恢复、审计轨迹原子落库、并发/过期页面审批防重 |
-| **前端工作台** | `React 19` · `TypeScript` · `Vite` · `SSE Stream` · `SVG BBox Overlay` | 暗黑科技感 AI Agent 指挥台：顶部 5 节点流式进度 HUD、文档激光扫描动效、发光 BBox 双向高亮、ERP/MES 可视化 Diff 对账卡与公差仪表盘、终端风格实时日志流 |
+| **前端工作台** | `React 19` · `TypeScript` · `Vite` · `Canvas 60fps 粒子引擎` · `SSE` · `SVG BBox` | 暗黑科技感 AI Agent 指挥台：交互光粒子场与事件爆发波（`FX: Vivid / Minimal` 切换）、5 节点流式进度 HUD、文档激光扫描尾迹、滚轮缩放/拖拽画布、点击 BBox 就地编辑浮窗、鼠标流光边框与全套快捷键 |
 | **测试与评测** | `Pytest` · `httpx.MockTransport` · 自研 `Eval Benchmark` | 端到端单测、Mock VLM 路由/超时降级测试、Field Exact Match / Anomaly Recall / P95 / Token 节省量化报告 |
 
 ## 系统架构
@@ -36,8 +36,9 @@ flowchart LR
 
 ## 核心亮点
 
-1. **暗黑科技感指挥台 + 真实 SSE 流式管线**
-   - 后端提供 `/ingest/stream` 真实 **Server-Sent Events** 流式接口，前端实时驱动 **5 节点流水线 HUD**（`INGEST → PARSE / OCR → MCP LOOKUP → RULE ENGINE → DECISION`）、文档**激光扫描动效**与**终端风格 MCP 实时遥测日志**。
+1. **暗黑科技感指挥台 + 60fps 交互光粒子引擎 + SSE 流式管线**
+   - 底层 Canvas 光粒子星云支持鼠标微弱引力/连线，并随 **SSE 5 节点流水线**点亮、文档**激光扫描尾迹**、BBox 内联保存与**审批通过/驳回**触发定向粒子爆发与霓虹冲击波；右上角支持 `FX: Vivid / Minimal` 一键切换。
+   - **全套沉浸交互**：文档画布支持滚轮缩放（`60%–240%`）与拖拽平移、点击任意 BBox 就地弹出毛玻璃编辑浮窗、卡片鼠标追踪流光边框、以及快捷键（`↑`/`↓` 切单、`A` 通过、`R` 驳回、`+`/`-`/`0` 缩放、`?` 查看全部）。
 2. **高仿真单据 + 多模态坐标溯源（Visual BBox Grounding）**
    - 内置 12 份高仿真单据（10 份 PDF + 2 份含扫描纸张颗粒感的纯图像 PNG），带边框表格、条形码与矢量印章（红章海关出口章 / 蓝章 IQC 质检章）。
    - 三层解析：`PyMuPDF`（电子 PDF）→ `RapidOCR`（PaddleOCR ONNX 离线扫描图）→ 可选 `VLM` 分层兜底；SVG 覆盖层实现发光 BBox 与右侧字段/异常告警双向联动高亮及悬浮标签胶囊。
@@ -55,11 +56,15 @@ flowchart LR
 
 ## 快速启动
 
-### 方式一：Windows 一键启动
+### 方式一：Windows 双击一键启动（推荐）
 
-```powershell
-.\start.ps1
+直接双击项目根目录的 `start.bat`（自动检查样本与 Eval 报告、拉起后端 `:8000` 与前端 `:5173`，并自动打开浏览器）：
+
+```bat
+start.bat
 ```
+
+*(PowerShell 用户也可以使用 `.\start.ps1`。)*
 
 ### 方式二：Docker Compose 生产式启动
 
