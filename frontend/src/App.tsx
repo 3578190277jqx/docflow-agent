@@ -3,16 +3,21 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ClipboardCheck,
   Cpu,
   Database as DbIcon,
   FileText,
   Gauge,
   GitCompare,
   Keyboard,
+  Languages,
+  ListChecks,
+  Moon,
   Play,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  Sun,
   Terminal,
   Upload,
   Wrench,
@@ -20,6 +25,19 @@ import {
 } from "lucide-react";
 import { DocumentStage } from "./components/DocumentStage";
 import { ParticleField, type FxMode, type ParticleFieldHandle } from "./components/ParticleField";
+import {
+  buildPlainSummary,
+  localizeDocType,
+  localizeField,
+  localizeFixture,
+  localizeParserMode,
+  localizeSource,
+  localizeStatus,
+  STAGE_META,
+  UI,
+  type Lang,
+  type ThemeMode,
+} from "./i18n";
 import type {
   DocumentType,
   EvalReport,
@@ -32,14 +50,22 @@ import type {
 
 const API_BASE = "";
 
-function initialPipeline(): StageState[] {
-  return [
-    { id: "ingest", label: "INGEST", sublabel: "PDF / Image load", status: "idle" },
-    { id: "parse", label: "PARSE / OCR", sublabel: "PyMuPDF · RapidOCR", status: "idle" },
-    { id: "mcp_lookup", label: "MCP LOOKUP", sublabel: "ERP / MES master", status: "idle" },
-    { id: "validate", label: "RULE ENGINE", sublabel: "Math · Tol · AQL", status: "idle" },
-    { id: "decision", label: "DECISION", sublabel: "Auto / HITL gate", status: "idle" },
-  ];
+type InspectorTab = "overview" | "fields" | "telemetry";
+
+interface ToastMsg {
+  id: string;
+  tone: "ok" | "warn" | "err" | "info";
+  text: string;
+}
+
+function initialPipeline(lang: Lang): StageState[] {
+  const order: PipelineStage[] = ["ingest", "parse", "mcp_lookup", "validate", "decision"];
+  return order.map((id) => ({
+    id,
+    label: STAGE_META[id].label[lang],
+    sublabel: STAGE_META[id].sub[lang],
+    status: "idle",
+  }));
 }
 
 function nowTimeStr(): string {
@@ -50,17 +76,9 @@ function statusBadgeClass(status: string): string {
   if (status === "dispatched" || status === "auto_approved" || status === "approved") {
     return "badge badge-ok";
   }
-  if (status === "awaiting_approval") {
-    return "badge badge-warn";
-  }
-  if (status === "rejected") {
-    return "badge badge-err";
-  }
+  if (status === "awaiting_approval") return "badge badge-warn";
+  if (status === "rejected") return "badge badge-err";
   return "badge badge-neutral";
-}
-
-function docTypeLabel(dt: DocumentType): string {
-  return dt === "crossborder_invoice" ? "Cross-Border ERP" : "Manufacturing MES";
 }
 
 function parseNum(v: string | undefined): number | null {
@@ -83,7 +101,7 @@ function resolveMasterSnapshot(run: WorkflowRun): Record<string, unknown> | null
   return null;
 }
 
-function pipelineFromRun(run: WorkflowRun): StageState[] {
+function pipelineFromRun(run: WorkflowRun, lang: Lang): StageState[] {
   const lookupTool = run.doc_type === "crossborder_invoice" ? "erp_get_order" : "mes_get_spec";
   const master = resolveMasterSnapshot(run);
   const hasErr = run.issues.some((i) => i.severity === "error");
@@ -96,28 +114,42 @@ function pipelineFromRun(run: WorkflowRun): StageState[] {
       : "done";
 
   return [
-    { id: "ingest", label: "INGEST", sublabel: run.filename, status: "done" },
+    { id: "ingest", label: STAGE_META.ingest.label[lang], sublabel: run.filename, status: "done" },
     {
       id: "parse",
-      label: "PARSE / OCR",
-      sublabel: `${run.parse_meta.parser_mode} · ${run.parse_meta.estimated_tokens} tok`,
+      label: STAGE_META.parse.label[lang],
+      sublabel: `${localizeParserMode(run.parse_meta.parser_mode, lang)} · ${run.parse_meta.estimated_tokens} tok`,
       status: run.parse_meta.vlm_routed_fields.length > 0 ? "warn" : "done",
       latencyMs: run.parse_meta.parse_latency_ms,
     },
     {
       id: "mcp_lookup",
-      label: "MCP LOOKUP",
-      sublabel: master ? `${lookupTool} · FOUND` : `${lookupTool} · MISS`,
+      label: STAGE_META.mcp_lookup.label[lang],
+      sublabel: master
+        ? `${lookupTool} · ${lang === "zh" ? "已匹配" : "FOUND"}`
+        : `${lookupTool} · ${lang === "zh" ? "未找到" : "MISS"}`,
       status: master ? "done" : "error",
       latencyMs: run.mcp_calls[0]?.latency_ms,
     },
     {
       id: "validate",
-      label: "RULE ENGINE",
-      sublabel: run.issues.length === 0 ? "All invariants pass" : `${run.issues.length} issue(s)`,
+      label: STAGE_META.validate.label[lang],
+      sublabel:
+        run.issues.length === 0
+          ? lang === "zh"
+            ? "全部规则通过"
+            : "All pass"
+          : lang === "zh"
+          ? `${run.issues.length} 项异常`
+          : `${run.issues.length} issue(s)`,
       status: hasErr ? "error" : hasWarn ? "warn" : "done",
     },
-    { id: "decision", label: "DECISION", sublabel: run.status, status: decisionStatus },
+    {
+      id: "decision",
+      label: STAGE_META.decision.label[lang],
+      sublabel: localizeStatus(run.status, lang),
+      status: decisionStatus,
+    },
   ];
 }
 
@@ -128,8 +160,11 @@ function trackGlow(e: React.MouseEvent<HTMLElement>) {
 }
 
 export default function App() {
-  const [filterType, setFilterType] = useState<"all" | DocumentType>("all");
+  const [lang, setLang] = useState<Lang>("zh");
+  const [theme, setTheme] = useState<ThemeMode>("light");
   const [fxMode, setFxMode] = useState<FxMode>("vivid");
+  const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
+  const [filterType, setFilterType] = useState<"all" | DocumentType>("all");
   const [zoom, setZoom] = useState<number>(1.0);
   const [fixtures, setFixtures] = useState<FixtureItem[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
@@ -140,26 +175,30 @@ export default function App() {
   const [reviewComment, setReviewComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [pipeline, setPipeline] = useState<StageState[]>(initialPipeline());
+  const [dragActive, setDragActive] = useState(false);
+  const [pipeline, setPipeline] = useState<StageState[]>(() => initialPipeline("zh"));
   const [logs, setLogs] = useState<TerminalEntry[]>([
     {
       id: "boot-1",
       timestamp: nowTimeStr(),
       tag: "SYSTEM",
-      message: "DocFlow-Agent Command Center ready. Particle FX online.",
+      message: "DocFlow-Agent Studio ready. Drag & drop or Ctrl+V screenshot enabled.",
     },
   ]);
+  const [toasts, setToasts] = useState<ToastMsg[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showEvalModal, setShowEvalModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
 
+  const t = UI[lang];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const particleRef = useRef<ParticleFieldHandle | null>(null);
   const stageNodeRefs = useRef<Partial<Record<PipelineStage, HTMLDivElement | null>>>({});
   const approveBtnRef = useRef<HTMLButtonElement | null>(null);
   const rejectBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dragCounterRef = useRef<number>(0);
 
   const selectedRun = useMemo(
     () => runs.find((r) => r.run_id === selectedRunId) ?? runs[0] ?? null,
@@ -201,28 +240,44 @@ export default function App() {
     [selectedRun]
   );
 
-  function burstAtElement(el: HTMLElement | null | undefined, color: string, secondaryColor?: string, count = 26, ring = true) {
-    if (!particleRef.current) return;
-    if (el) {
-      const r = el.getBoundingClientRect();
-      particleRef.current.triggerBurst({
-        x: r.left + r.width / 2,
-        y: r.top + r.height / 2,
-        color,
-        secondaryColor,
-        count,
-        ring,
-      });
+  const verdict = useMemo(
+    () => (selectedRun ? buildPlainSummary(selectedRun, lang) : null),
+    [selectedRun, lang]
+  );
+
+  // Sync theme attribute to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  // Update pipeline labels when user switches language
+  useEffect(() => {
+    if (selectedRun) {
+      setPipeline(pipelineFromRun(selectedRun, lang));
     } else {
-      particleRef.current.triggerBurst({
-        x: window.innerWidth * 0.65,
-        y: window.innerHeight * 0.5,
-        color,
-        secondaryColor,
-        count,
-        ring,
-      });
+      setPipeline(initialPipeline(lang));
     }
+  }, [lang]);
+
+  function pushToast(text: string, tone: ToastMsg["tone"] = "info") {
+    const id = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 2600);
+  }
+
+  function burstAtElement(
+    el: HTMLElement | null | undefined,
+    color: string,
+    secondaryColor?: string,
+    count = 26,
+    ring = true
+  ) {
+    if (!particleRef.current) return;
+    const x = el ? el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2 : window.innerWidth * 0.65;
+    const y = el ? el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2 : window.innerHeight * 0.5;
+    particleRef.current.triggerBurst({ x, y, color, secondaryColor, count, ring });
   }
 
   function pushLog(tag: TerminalEntry["tag"], message: string, latencyMs?: number) {
@@ -249,7 +304,7 @@ export default function App() {
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
     }
-  }, [logs]);
+  }, [logs, activeTab]);
 
   async function refreshAll() {
     try {
@@ -263,11 +318,11 @@ export default function App() {
         setRuns(data);
         if (!selectedRunId && data.length > 0) {
           setSelectedRunId(data[0].run_id);
-          setPipeline(pipelineFromRun(data[0]));
+          setPipeline(pipelineFromRun(data[0], lang));
         }
       }
     } catch {
-      setErrorMsg("Backend unreachable. Start FastAPI on port 8000.");
+      setErrorMsg(lang === "zh" ? "后端未启动，请先双击运行 start.bat" : "Backend unreachable (:8000).");
       pushLog("ERROR", "Failed to reach FastAPI backend at :8000");
     }
   }
@@ -279,20 +334,56 @@ export default function App() {
   useEffect(() => {
     if (selectedRun) {
       const nextEdits: Record<string, string> = {};
-      for (const f of selectedRun.fields) {
-        nextEdits[f.key] = f.value;
-      }
+      for (const f of selectedRun.fields) nextEdits[f.key] = f.value;
       setFieldEdits(nextEdits);
       setCurrentPage(1);
       setHighlightedKeys([]);
       setReviewComment("");
-      if (!isStreaming) {
-        setPipeline(pipelineFromRun(selectedRun));
-      }
+      if (!isStreaming) setPipeline(pipelineFromRun(selectedRun, lang));
     }
   }, [selectedRun?.run_id, selectedRun?.version]);
 
-  // Global keyboard shortcuts (disabled when typing in form inputs)
+  // Helper to upload any File (via input, drag-drop, or clipboard Ctrl+V)
+  async function uploadFile(file: File, sourceLabel?: string) {
+    const allowed = /\.(pdf|png|jpe?g|webp)$/i;
+    if (!allowed.test(file.name) && !file.type.startsWith("image/") && file.type !== "application/pdf") {
+      pushToast(lang === "zh" ? "仅支持 PDF / PNG / JPG / WEBP 文件" : "Only PDF / PNG / JPG / WEBP supported", "err");
+      return;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    if (filterType !== "all") form.append("doc_type", filterType);
+    if (sourceLabel) pushToast(sourceLabel, "info");
+    await runStream(`${API_BASE}/api/documents/ingest/stream`, { method: "POST", body: form }, file.name);
+  }
+
+  // Global Ctrl+V clipboard screenshot paste listener
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const ext = blob.type.split("/")[1] || "png";
+            const file = new File([blob], `clipboard_scan_${Date.now()}.${ext}`, { type: blob.type });
+            uploadFile(
+              file,
+              lang === "zh" ? "已捕获剪贴板截图，正在启动离线 OCR..." : "Clipboard screenshot captured, running OCR..."
+            );
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [lang, filterType, busy]);
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -334,15 +425,13 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filteredRuns, selectedRun, busy, fieldEdits, reviewComment]);
+  }, [filteredRuns, selectedRun, busy, fieldEdits, reviewComment, lang]);
 
   function focusFields(keys: string[]) {
     setHighlightedKeys(keys);
     if (selectedRun && keys.length > 0) {
       const first = selectedRun.fields.find((f) => f.key === keys[0] && f.bbox);
-      if (first?.bbox && first.bbox.page !== currentPage) {
-        setCurrentPage(first.bbox.page);
-      }
+      if (first?.bbox && first.bbox.page !== currentPage) setCurrentPage(first.bbox.page);
     }
   }
 
@@ -352,11 +441,17 @@ export default function App() {
     clientPoint: { x: number; y: number }
   ) {
     setFieldEdits((prev) => ({ ...prev, [fieldKey]: newValue }));
-    pushLog("HITL", `Inline edit staged for ${fieldKey} -> "${newValue}"`);
+    pushLog("HITL", `Inline edit staged: ${fieldKey} -> "${newValue}"`);
+    pushToast(
+      lang === "zh"
+        ? `已暂存修改：${localizeField(fieldKey, fieldKey, lang)} = ${newValue}`
+        : `Updated ${fieldKey} = ${newValue}`,
+      "ok"
+    );
     particleRef.current?.triggerBurst({
       x: clientPoint.x,
       y: clientPoint.y,
-      color: "#38bdf8",
+      color: theme === "dark" ? "#38bdf8" : "#0284c7",
       secondaryColor: "#10b981",
       count: 24,
       ring: true,
@@ -386,52 +481,41 @@ export default function App() {
           const st = payload.stage as PipelineStage;
           if (st === "ingest") {
             updateStage("ingest", { status: "done", sublabel: payload.filename, latencyMs: payload.latency_ms });
-            updateStage("parse", { status: "running", sublabel: "Scanning layers..." });
-            burstAtElement(stageNodeRefs.current.ingest, "#10b981", "#38bdf8", 16, false);
+            updateStage("parse", { status: "running", sublabel: lang === "zh" ? "扫描解析中..." : "Scanning..." });
+            burstAtElement(stageNodeRefs.current.ingest, "#10b981", "#0ea5e9", 14, false);
             pushLog("INGEST", payload.message, payload.latency_ms);
           } else if (st === "parse") {
             const isOcr = String(payload.parser_mode).includes("ocr");
             const hasVlm = (payload.vlm_routed_fields?.length ?? 0) > 0;
             updateStage("parse", {
               status: hasVlm ? "warn" : "done",
-              sublabel: `${payload.parser_mode} · ${payload.estimated_tokens} tok`,
+              sublabel: `${localizeParserMode(payload.parser_mode, lang)} · ${payload.estimated_tokens} tok`,
               latencyMs: payload.latency_ms,
             });
-            updateStage("mcp_lookup", { status: "running", sublabel: "Calling MCP server..." });
-            burstAtElement(stageNodeRefs.current.parse, hasVlm ? "#f59e0b" : "#38bdf8", "#7dd3fc", 20, false);
-            pushLog(
-              isOcr ? "OCR" : "PARSE",
-              `Extracted ${payload.field_count} fields via ${payload.parser_mode}` +
-                (hasVlm ? ` (VLM routed: ${payload.vlm_routed_fields.join(", ")})` : ""),
-              payload.latency_ms
-            );
+            updateStage("mcp_lookup", { status: "running", sublabel: lang === "zh" ? "调用 MCP..." : "Querying MCP..." });
+            burstAtElement(stageNodeRefs.current.parse, hasVlm ? "#f59e0b" : "#0ea5e9", "#38bdf8", 18, false);
+            pushLog(isOcr ? "OCR" : "PARSE", `Extracted ${payload.field_count} fields via ${payload.parser_mode}`, payload.latency_ms);
           } else if (st === "mcp_lookup") {
             updateStage("mcp_lookup", {
               status: payload.found ? "done" : "error",
-              sublabel: `${payload.tool_name} · ${payload.found ? "FOUND" : "MISS"}`,
+              sublabel: `${payload.tool_name} · ${payload.found ? (lang === "zh" ? "已匹配" : "FOUND") : (lang === "zh" ? "未找到" : "MISS")}`,
               latencyMs: payload.latency_ms,
             });
-            updateStage("validate", { status: "running", sublabel: "Checking invariants..." });
-            burstAtElement(stageNodeRefs.current.mcp_lookup, payload.found ? "#a78bfa" : "#f43f5e", "#38bdf8", 20, false);
-            pushLog(
-              "MCP",
-              `${payload.tool_name}() -> ${payload.found ? "Master record matched" : "Record not found"}`,
-              payload.latency_ms
-            );
+            updateStage("validate", { status: "running", sublabel: lang === "zh" ? "核验规则中..." : "Checking..." });
+            burstAtElement(stageNodeRefs.current.mcp_lookup, payload.found ? "#6366f1" : "#e11d48", "#0ea5e9", 18, false);
+            pushLog("MCP", `${payload.tool_name}() -> ${payload.found ? "FOUND" : "MISS"}`, payload.latency_ms);
           } else if (st === "validate") {
             const cnt = Number(payload.issues_count ?? 0);
             updateStage("validate", {
               status: cnt === 0 ? "done" : "error",
-              sublabel: cnt === 0 ? "All invariants pass" : `${cnt} issue(s) flagged`,
+              sublabel: cnt === 0 ? (lang === "zh" ? "全部规则通过" : "All pass") : (lang === "zh" ? `${cnt} 项异常` : `${cnt} issue(s)`),
               latencyMs: payload.latency_ms,
             });
-            updateStage("decision", { status: "running", sublabel: "Evaluating gate..." });
-            burstAtElement(stageNodeRefs.current.validate, cnt === 0 ? "#10b981" : "#f43f5e", "#fbbf24", 22, true);
+            updateStage("decision", { status: "running", sublabel: lang === "zh" ? "执行门禁..." : "Deciding..." });
+            burstAtElement(stageNodeRefs.current.validate, cnt === 0 ? "#10b981" : "#e11d48", "#f59e0b", 20, true);
             pushLog(
               "RULE",
-              cnt === 0
-                ? "Deterministic validation PASSED (0 violations)."
-                : `Flagged ${cnt} violation(s): ${(payload.issue_codes ?? []).join(", ")}`,
+              cnt === 0 ? "Deterministic validation PASSED." : `Flagged ${cnt}: ${(payload.issue_codes ?? []).join(", ")}`,
               payload.latency_ms
             );
           }
@@ -443,19 +527,19 @@ export default function App() {
               : finalRun.status === "rejected"
               ? "error"
               : "done";
-          updateStage("decision", { status: dStatus, sublabel: finalRun.status });
+          updateStage("decision", { status: dStatus, sublabel: localizeStatus(finalRun.status, lang) });
           burstAtElement(
             stageNodeRefs.current.decision,
             finalRun.status === "awaiting_approval" ? "#f59e0b" : "#10b981",
-            "#38bdf8",
-            32,
+            "#0ea5e9",
+            28,
             true
           );
           pushLog(
             finalRun.status === "awaiting_approval" ? "HITL" : "MCP",
             finalRun.status === "awaiting_approval"
-              ? `Interrupted for human review (v${finalRun.version}) — durable SQLite WAL lock active.`
-              : `Auto-approved & dispatched via MCP (${finalRun.run_id}).`
+              ? `Interrupted for human review (v${finalRun.version}).`
+              : `Auto-dispatched via MCP (${finalRun.run_id}).`
           );
         }
       }
@@ -468,14 +552,15 @@ export default function App() {
     setIsStreaming(true);
     setErrorMsg(null);
     setZoom(1.0);
+    setActiveTab("overview");
     setPipeline([
-      { id: "ingest", label: "INGEST", sublabel: label, status: "running" },
-      { id: "parse", label: "PARSE / OCR", sublabel: "Waiting...", status: "idle" },
-      { id: "mcp_lookup", label: "MCP LOOKUP", sublabel: "Waiting...", status: "idle" },
-      { id: "validate", label: "RULE ENGINE", sublabel: "Waiting...", status: "idle" },
-      { id: "decision", label: "DECISION", sublabel: "Waiting...", status: "idle" },
+      { id: "ingest", label: STAGE_META.ingest.label[lang], sublabel: label, status: "running" },
+      { id: "parse", label: STAGE_META.parse.label[lang], sublabel: "...", status: "idle" },
+      { id: "mcp_lookup", label: STAGE_META.mcp_lookup.label[lang], sublabel: "...", status: "idle" },
+      { id: "validate", label: STAGE_META.validate.label[lang], sublabel: "...", status: "idle" },
+      { id: "decision", label: STAGE_META.decision.label[lang], sublabel: "...", status: "idle" },
     ]);
-    pushLog("SYSTEM", `Starting SSE pipeline for ${label}...`);
+    pushLog("SYSTEM", `Starting SSE stream for ${label}...`);
 
     try {
       const res = await fetch(url, init);
@@ -484,10 +569,21 @@ export default function App() {
       if (created) {
         setRuns((prev) => [created, ...prev.filter((r) => r.run_id !== created.run_id)]);
         setSelectedRunId(created.run_id);
+        pushToast(
+          created.status === "awaiting_approval"
+            ? lang === "zh"
+              ? `发现 ${created.issues.length} 项待核验问题`
+              : `${created.issues.length} issue(s) need review`
+            : lang === "zh"
+            ? "核验通过，已自动派单同步"
+            : "Verified & auto-dispatched",
+          created.status === "awaiting_approval" ? "warn" : "ok"
+        );
       }
     } catch (err) {
       setErrorMsg(String(err));
       pushLog("ERROR", `Stream failed: ${String(err)}`);
+      pushToast(lang === "zh" ? "解析请求失败，请检查后端服务" : "Stream request failed", "err");
     } finally {
       setIsStreaming(false);
       setBusy(false);
@@ -495,20 +591,13 @@ export default function App() {
   }
 
   async function handleIngestFixture(fixture: FixtureItem) {
-    await runStream(
-      `${API_BASE}/api/fixtures/${fixture.id}/ingest/stream`,
-      { method: "POST" },
-      fixture.filename
-    );
+    await runStream(`${API_BASE}/api/fixtures/${fixture.id}/ingest/stream`, { method: "POST" }, fixture.filename);
   }
 
-  async function handleUploadPdf(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleUploadInput(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const form = new FormData();
-    form.append("file", file);
-    if (filterType !== "all") form.append("doc_type", filterType);
-    await runStream(`${API_BASE}/api/documents/ingest/stream`, { method: "POST", body: form }, file.name);
+    await uploadFile(file);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -520,8 +609,9 @@ export default function App() {
       if (!res.ok) throw new Error(await res.text());
       setRuns([]);
       setSelectedRunId(null);
-      setPipeline(initialPipeline());
-      pushLog("SYSTEM", "Demo workspace cleared (SQLite runs & dispatches reset).");
+      setPipeline(initialPipeline(lang));
+      pushLog("SYSTEM", "Workspace runs reset.");
+      pushToast(lang === "zh" ? "已清空演示记录" : "Demo runs cleared", "info");
     } catch (e) {
       setErrorMsg(String(e));
     } finally {
@@ -536,12 +626,7 @@ export default function App() {
       const hasEdits = selectedRun.fields.some(
         (f) => (fieldEdits[f.key] ?? f.value).trim() !== f.value.trim()
       );
-      if (hasErrors && !hasEdits) {
-        const ok = window.confirm(
-          "This document still has unresolved ERROR-level validation issues without field edits. Force approve and dispatch via MCP anyway?"
-        );
-        if (!ok) return;
-      }
+      if (hasErrors && !hasEdits && !window.confirm(t.forceApproveConfirm)) return;
     }
     setBusy(true);
     setErrorMsg(null);
@@ -563,21 +648,28 @@ export default function App() {
       }
       const updated: WorkflowRun = await res.json();
       setRuns((prev) => prev.map((r) => (r.run_id === updated.run_id ? updated : r)));
-      setPipeline(pipelineFromRun(updated));
+      setPipeline(pipelineFromRun(updated, lang));
       burstAtElement(
         decision === "approve" ? approveBtnRef.current : rejectBtnRef.current,
-        decision === "approve" ? "#10b981" : "#f43f5e",
-        decision === "approve" ? "#38bdf8" : "#fbbf24",
-        42,
+        decision === "approve" ? "#10b981" : "#e11d48",
+        decision === "approve" ? "#0ea5e9" : "#f59e0b",
+        38,
         true
       );
-      pushLog(
-        "HITL",
-        `Human ${decision.toUpperCase()} committed (v${updated.version}) -> ${updated.status}`
+      pushLog("HITL", `Human ${decision.toUpperCase()} committed (v${updated.version}) -> ${updated.status}`);
+      pushToast(
+        decision === "approve"
+          ? lang === "zh"
+            ? "已通过并同步至 ERP/MES"
+            : "Approved & dispatched via MCP"
+          : lang === "zh"
+          ? "已驳回并创建异常隔离单"
+          : "Rejected & NCR ticket created",
+        decision === "approve" ? "ok" : "err"
       );
     } catch (err) {
       setErrorMsg(String(err));
-      pushLog("ERROR", `Review rejected: ${String(err)}`);
+      pushLog("ERROR", `Review failed: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -593,11 +685,9 @@ export default function App() {
     }
   }
 
-  // Visual Diff rows for Cross-Border ERP or Manufacturing MES
   const diffRows = useMemo(() => {
-    if (!selectedRun) return [];
+    if (!selectedRun || !activeMaster) return [];
     const ms = activeMaster;
-    if (!ms) return [];
     if (selectedRun.doc_type === "crossborder_invoice") {
       const qtyDoc = parseNum(fieldMap.quantity);
       const qtyExp = Number(ms.expected_qty);
@@ -607,31 +697,31 @@ export default function App() {
       const totalExp = Number(ms.expected_total);
       return [
         {
-          label: "SKU",
+          label: localizeField("sku", "SKU", lang),
           docVal: fieldMap.sku || "—",
           masterVal: String(ms.sku),
           match: (fieldMap.sku || "").trim() === String(ms.sku).trim(),
         },
         {
-          label: "Currency",
+          label: localizeField("currency", "Currency", lang),
           docVal: fieldMap.currency || "—",
           masterVal: String(ms.currency),
           match: (fieldMap.currency || "").trim().toUpperCase() === String(ms.currency).toUpperCase(),
         },
         {
-          label: "Quantity",
+          label: localizeField("quantity", "Quantity", lang),
           docVal: fieldMap.quantity || "—",
           masterVal: String(ms.expected_qty),
           match: qtyDoc !== null && Math.abs(qtyDoc - qtyExp) < 1e-6,
         },
         {
-          label: "Unit Price",
+          label: localizeField("unit_price", "Unit Price", lang),
           docVal: fieldMap.unit_price || "—",
           masterVal: priceExp.toFixed(2),
           match: priceDoc !== null && Math.abs(priceDoc - priceExp) <= 0.01,
         },
         {
-          label: "Total Amount",
+          label: localizeField("total_amount", "Total Amount", lang),
           docVal: fieldMap.total_amount || "—",
           masterVal: totalExp.toFixed(2),
           match: totalDoc !== null && Math.abs(totalDoc - totalExp) <= 0.01,
@@ -648,31 +738,28 @@ export default function App() {
     const specMax = Number(ms.spec_max);
     return [
       {
-        label: "Part Number",
+        label: localizeField("part_no", "Part Number", lang),
         docVal: fieldMap.part_no || "—",
         masterVal: String(ms.part_no),
         match: (fieldMap.part_no || "").trim() === String(ms.part_no),
       },
       {
-        label: `Measured (${String(ms.unit)})`,
+        label: `${localizeField("measured_value", "Measured", lang)}`,
         docVal: measured !== null ? measured.toFixed(2) : "—",
         masterVal: `[${specMin.toFixed(2)}, ${specMax.toFixed(2)}]`,
         match: measured !== null && measured >= specMin && measured <= specMax,
       },
       {
-        label: "AQL Defect Rate",
+        label: lang === "zh" ? "AQL 不良率" : "AQL Defect Rate",
         docVal: rate !== null ? `${(rate * 100).toFixed(2)}%` : "—",
         masterVal: `<= ${(aqlLimit * 100).toFixed(2)}%`,
         match: rate !== null && rate <= aqlLimit + 1e-9,
       },
     ];
-  }, [selectedRun, fieldMap, activeMaster]);
+  }, [selectedRun, fieldMap, activeMaster, lang]);
 
-  // Tolerance Gauge geometry for Manufacturing IQC
   const gaugeData = useMemo(() => {
-    if (!selectedRun || selectedRun.doc_type !== "manufacturing_iqc" || !activeMaster) {
-      return null;
-    }
+    if (!selectedRun || selectedRun.doc_type !== "manufacturing_iqc" || !activeMaster) return null;
     const ms = activeMaster;
     const specMin = Number(ms.spec_min);
     const specMax = Number(ms.spec_max);
@@ -684,7 +771,6 @@ export default function App() {
     const lo = center - pad;
     const hi = center + pad;
     const toPct = (v: number) => Math.max(2, Math.min(98, ((v - lo) / (hi - lo)) * 100));
-    const inSpec = measured >= specMin && measured <= specMax;
     return {
       specMin,
       specMax,
@@ -693,15 +779,43 @@ export default function App() {
       safeLeft: toPct(specMin),
       safeWidth: Math.max(6, toPct(specMax) - toPct(specMin)),
       markerPct: toPct(measured),
-      inSpec,
+      inSpec: measured >= specMin && measured <= specMax,
     };
   }, [selectedRun, fieldMap, activeMaster]);
 
+  // Full-window Drag & Drop handlers
+  const onDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    dragCounterRef.current += 1;
+    if (dragCounterRef.current === 1) setDragActive(true);
+  };
+  const onDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+  const onDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) setDragActive(false);
+  };
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) await uploadFile(file);
+  };
+
   return (
     <>
-      <ParticleField ref={particleRef} fxMode={fxMode} isScanning={isStreaming} />
+      <ParticleField ref={particleRef} fxMode={fxMode} isScanning={isStreaming} theme={theme} />
 
-      <div className="app-shell">
+      <div
+        className="app-shell"
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
         {/* Top Bar */}
         <header className="topbar">
           <div className="brand">
@@ -710,13 +824,11 @@ export default function App() {
               <div className="brand-title">
                 DocFlow-Agent
                 <span className={`live-dot ${isStreaming ? "scanning" : ""}`} />
-                <span className="badge badge-cyan" style={{ fontSize: 9.5 }}>
-                  {isStreaming ? "SSE STREAMING" : "COMMAND CENTER"}
+                <span className="badge badge-cyan" style={{ fontSize: 10 }}>
+                  {isStreaming ? t.streaming : t.appTag}
                 </span>
               </div>
-              <div className="brand-sub">
-                PyMuPDF · RapidOCR (ONNX) · Tiered VLM · Deterministic Rules · Durable HITL · MCP v2
-              </div>
+              <div className="brand-sub">{t.subtitle}</div>
             </div>
           </div>
 
@@ -726,32 +838,51 @@ export default function App() {
                 className={`seg-btn ${filterType === "all" ? "active" : ""}`}
                 onClick={() => setFilterType("all")}
               >
-                All
+                {t.all}
               </button>
               <button
                 className={`seg-btn ${filterType === "crossborder_invoice" ? "active" : ""}`}
                 onClick={() => setFilterType("crossborder_invoice")}
               >
-                Cross-Border
+                {t.crossborder}
               </button>
               <button
                 className={`seg-btn ${filterType === "manufacturing_iqc" ? "active" : ""}`}
                 onClick={() => setFilterType("manufacturing_iqc")}
               >
-                Manufacturing
+                {t.manufacturing}
               </button>
             </div>
 
             <button
+              className="btn"
+              title="中 / EN"
+              onClick={() => {
+                const next: Lang = lang === "zh" ? "en" : "zh";
+                setLang(next);
+                pushToast(next === "zh" ? "已切换为中文界面" : "Switched to English", "info");
+              }}
+            >
+              <Languages size={13} /> {lang === "zh" ? "EN" : "中"}
+            </button>
+
+            <button
+              className="btn"
+              title={theme === "light" ? t.dark : t.light}
+              onClick={() => setTheme((m) => (m === "light" ? "dark" : "light"))}
+            >
+              {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
+            </button>
+
+            <button
               className={`btn fx-toggle ${fxMode === "vivid" ? "vivid" : ""}`}
-              title="Toggle Light Particle Engine mode"
+              title="FX"
               onClick={() => {
                 const next: FxMode = fxMode === "vivid" ? "minimal" : "vivid";
                 setFxMode(next);
-                pushLog("SYSTEM", `Particle FX mode switched to ${next.toUpperCase()}.`);
               }}
             >
-              <Sparkles size={13} /> FX: {fxMode === "vivid" ? "Vivid" : "Minimal"}
+              <Sparkles size={13} /> {fxMode === "vivid" ? t.fxVivid : t.fxMinimal}
             </button>
 
             <input
@@ -759,35 +890,40 @@ export default function App() {
               type="file"
               accept="application/pdf,image/png,image/jpeg,image/webp"
               style={{ display: "none" }}
-              onChange={handleUploadPdf}
+              onChange={handleUploadInput}
             />
             <button
               className="btn btn-primary"
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload size={13} /> Upload
+              <Upload size={13} /> {t.upload}
             </button>
 
             <button className="btn" onClick={openEvalModal}>
-              <BarChart3 size={13} /> Eval
+              <BarChart3 size={13} /> {t.eval}
             </button>
 
             <button
               className="btn"
-              title="Keyboard shortcuts (?)"
+              title={t.shortcutsTitle}
               onClick={() => setShowShortcutsModal(true)}
             >
               <Keyboard size={13} />
             </button>
 
-            <button className="btn" disabled={busy || runs.length === 0} onClick={handleResetDemo}>
+            <button
+              className="btn"
+              title={t.reset}
+              disabled={busy || runs.length === 0}
+              onClick={handleResetDemo}
+            >
               <RotateCcw size={13} />
             </button>
           </div>
         </header>
 
-        {/* 5-Node Live Pipeline HUD */}
+        {/* 5-Node Pipeline HUD */}
         <section className="pipeline-hud">
           <div className="pipeline-track">
             {pipeline.map((st, idx) => (
@@ -803,7 +939,7 @@ export default function App() {
                     <div className="row-between">
                       <span className="node-title">{st.label}</span>
                       {st.latencyMs !== undefined && (
-                        <span className="mono" style={{ fontSize: 9.5, color: "#38bdf8" }}>
+                        <span className="mono" style={{ fontSize: 9.5, color: "var(--accent-text)" }}>
                           {st.latencyMs}ms
                         </span>
                       )}
@@ -830,10 +966,10 @@ export default function App() {
         {errorMsg && (
           <div
             style={{
-              background: "rgba(244, 63, 94, 0.16)",
-              color: "#fda4af",
+              background: "var(--err-bg)",
+              color: "var(--err-text)",
               padding: "7px 16px",
-              borderBottom: "1px solid rgba(244, 63, 94, 0.4)",
+              borderBottom: "1px solid var(--err-border)",
               fontSize: 12,
             }}
           >
@@ -845,48 +981,53 @@ export default function App() {
           {/* Left Sidebar */}
           <aside className="sidebar">
             <div className="pane-header">
-              <span>Demo Fixtures ({filteredFixtures.length})</span>
-              <Cpu size={12} color="#38bdf8" />
+              <span>{t.demoFixtures} ({filteredFixtures.length})</span>
+              <Cpu size={13} color="var(--accent)" />
             </div>
-            <div className="scroll-area" style={{ maxHeight: "48%" }}>
-              {filteredFixtures.map((f) => (
-                <div
-                  key={f.id}
-                  className="fixture-card glow-card"
-                  onMouseMove={trackGlow}
-                  onClick={() => !busy && handleIngestFixture(f)}
-                  style={{ opacity: busy ? 0.65 : 1 }}
-                >
-                  <div className="row-between">
-                    <strong style={{ fontSize: 12, color: "#f8fafc" }}>{f.title}</strong>
-                    <Play size={12} color="#38bdf8" />
+            <div className="scroll-area" style={{ maxHeight: "49%" }}>
+              {filteredFixtures.map((f) => {
+                const loc = localizeFixture(f, lang);
+                return (
+                  <div
+                    key={f.id}
+                    className="fixture-card glow-card"
+                    onMouseMove={trackGlow}
+                    onClick={() => !busy && handleIngestFixture(f)}
+                    style={{ opacity: busy ? 0.65 : 1 }}
+                  >
+                    <div className="row-between">
+                      <strong style={{ fontSize: 12, color: "var(--text-strong)" }}>
+                        {loc.title}
+                      </strong>
+                      <Play size={12} color="var(--accent)" />
+                    </div>
+                    <div style={{ color: "var(--text-muted)", fontSize: 11, marginTop: 3 }}>
+                      {loc.description}
+                    </div>
+                    <div className="row-between" style={{ marginTop: 7 }}>
+                      <span className="badge badge-neutral">{localizeDocType(f.doc_type, lang)}</span>
+                      <span
+                        className={
+                          f.expected_decision === "auto_dispatch"
+                            ? "badge badge-ok"
+                            : "badge badge-warn"
+                        }
+                      >
+                        {f.expected_decision === "auto_dispatch" ? t.cleanTag : t.hitlTag}
+                      </span>
+                    </div>
                   </div>
-                  <div style={{ color: "var(--text-muted)", fontSize: 11, marginTop: 3 }}>
-                    {f.description}
-                  </div>
-                  <div className="row-between" style={{ marginTop: 6 }}>
-                    <span className="badge badge-neutral">{docTypeLabel(f.doc_type)}</span>
-                    <span
-                      className={
-                        f.expected_decision === "auto_dispatch"
-                          ? "badge badge-ok"
-                          : "badge badge-warn"
-                      }
-                    >
-                      {f.expected_decision === "auto_dispatch" ? "Clean" : "HITL Gate"}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="pane-header" style={{ borderTop: "1px solid var(--border)" }}>
-              <span>Workflow Runs ({filteredRuns.length})</span>
+              <span>{t.workflowRuns} ({filteredRuns.length})</span>
             </div>
             <div className="scroll-area">
               {filteredRuns.length === 0 && (
                 <div style={{ color: "var(--text-muted)", padding: 10, fontSize: 12 }}>
-                  Click any fixture above to stream live PDF / RapidOCR extraction and MCP lookup.
+                  {t.emptyRuns}
                 </div>
               )}
               {filteredRuns.map((r) => (
@@ -897,17 +1038,28 @@ export default function App() {
                   onClick={() => setSelectedRunId(r.run_id)}
                 >
                   <div className="row-between">
-                    <span className="mono" style={{ fontWeight: 600, color: "#f8fafc" }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontWeight: 600,
+                        color: "var(--text-strong)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
                       {r.filename}
                     </span>
-                    <span className="mono" style={{ color: "var(--cyan)" }}>
+                    <span className="mono" style={{ color: "var(--accent-text)" }}>
                       v{r.version}
                     </span>
                   </div>
                   <div className="row-between" style={{ marginTop: 6 }}>
-                    <span className={statusBadgeClass(r.status)}>{r.status}</span>
+                    <span className={statusBadgeClass(r.status)}>
+                      {localizeStatus(r.status, lang)}
+                    </span>
                     <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      {r.issues.length} issue(s)
+                      {r.issues.length} {t.issuesUnit}
                     </span>
                   </div>
                 </button>
@@ -915,12 +1067,12 @@ export default function App() {
             </div>
           </aside>
 
-          {/* Center Pane: Zoomable DocumentStage + Laser Scan Trail + Inline BBox Popover */}
+          {/* Center Pane */}
           <section className="viewer-pane">
-            <div className="pane-header" style={{ gap: 8, whiteSpace: "nowrap" }}>
+            <div className="pane-header">
               <span>
-                <FileText size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "#38bdf8" }} />
-                Visual Grounding
+                <FileText size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }} />
+                {t.visualGrounding}
               </span>
               {selectedRun && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -949,8 +1101,9 @@ export default function App() {
                       </button>
                     </div>
                   )}
-                  <span className="mono" style={{ color: "var(--cyan)" }}>
-                    {selectedRun.parse_meta.parser_mode} · {selectedRun.parse_meta.parse_latency_ms}ms ·{" "}
+                  <span className="mono" style={{ color: "var(--accent-text)" }}>
+                    {localizeParserMode(selectedRun.parse_meta.parser_mode, lang)} ·{" "}
+                    {selectedRun.parse_meta.parse_latency_ms}ms ·{" "}
                     {selectedRun.parse_meta.estimated_tokens} tok
                   </span>
                 </div>
@@ -960,6 +1113,7 @@ export default function App() {
             {selectedRun ? (
               <DocumentStage
                 run={selectedRun}
+                lang={lang}
                 currentPage={currentPage}
                 isStreaming={isStreaming}
                 highlightedKeys={highlightedKeys}
@@ -974,324 +1128,380 @@ export default function App() {
             ) : (
               <div className="viewer-canvas">
                 <div className="scan-placeholder">
-                  <Cpu size={32} color="#38bdf8" style={{ marginBottom: 10 }} />
-                  <div style={{ color: "#f8fafc", fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
-                    {isStreaming ? "Executing Live Document Scan..." : "Ready for Ingestion"}
+                  <Cpu size={32} color="var(--accent)" style={{ marginBottom: 10 }} />
+                  <div
+                    style={{
+                      color: "var(--text-strong)",
+                      fontWeight: 700,
+                      fontSize: 15,
+                      marginBottom: 8,
+                    }}
+                  >
+                    {t.readyTitle}
                   </div>
-                  <div>
-                    Select a Cross-Border Invoice or Manufacturing IQC fixture on the left, or upload a
-                    scanned PNG/PDF to watch the live 5-stage SSE pipeline, particle scan, and zoomable
-                    neon BBox grounding.
-                  </div>
+                  <div style={{ fontSize: 12.5 }}>{t.readyDesc}</div>
                 </div>
               </div>
             )}
           </section>
 
-          {/* Right Pane: Telemetry, Diff, Rule Checks, Approval, Fields & MCP */}
+          {/* Right Pane: 3-Tab Decluttered Inspector */}
           <section className="inspector-pane">
-            <div className="pane-header">
-              <span>Telemetry, Diff & HITL Controls</span>
-              {selectedRun && (
-                <span className={statusBadgeClass(selectedRun.status)}>
-                  {selectedRun.status} (v{selectedRun.version})
-                </span>
-              )}
+            <div className="inspector-tabs">
+              <button
+                className={`tab-btn ${activeTab === "overview" ? "active" : ""}`}
+                onClick={() => setActiveTab("overview")}
+              >
+                <ClipboardCheck size={14} /> {t.tabOverview}
+                {selectedRun && selectedRun.issues.length > 0 && (
+                  <span className="tab-badge warn">{selectedRun.issues.length}</span>
+                )}
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "fields" ? "active" : ""}`}
+                onClick={() => setActiveTab("fields")}
+              >
+                <ListChecks size={14} /> {t.tabFields}
+                {selectedRun && <span className="tab-badge">{selectedRun.fields.length}</span>}
+              </button>
+              <button
+                className={`tab-btn ${activeTab === "telemetry" ? "active" : ""}`}
+                onClick={() => setActiveTab("telemetry")}
+              >
+                <Terminal size={14} /> {t.tabTelemetry}
+                {selectedRun && <span className="tab-badge">{selectedRun.mcp_calls.length}</span>}
+              </button>
             </div>
 
             <div className="scroll-area">
-              <div className="section-card glow-card" onMouseMove={trackGlow}>
-                <div className="section-title">
-                  <span>
-                    <Terminal size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "#38bdf8" }} />
-                    Live Agent & MCP Telemetry
-                  </span>
-                  <span className="mono" style={{ fontSize: 10, color: isStreaming ? "#38bdf8" : "#64748b" }}>
-                    {isStreaming ? "● STREAMING" : "IDLE"}
-                  </span>
+              {!selectedRun ? (
+                <div className="section-card">
+                  <div style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{t.emptyRuns}</div>
                 </div>
-                <div className="terminal-box" ref={terminalRef}>
-                  {logs.map((entry) => (
-                    <div key={entry.id} className="term-line">
-                      <span className="term-ts">{entry.timestamp}</span>
-                      <span className={`term-tag ${entry.tag}`}>[{entry.tag}]</span>
-                      <span className="term-msg">
-                        {entry.message}
-                        {entry.latencyMs !== undefined ? ` (${entry.latencyMs}ms)` : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {selectedRun && (
+              ) : (
                 <>
-                  {/* ERP / MES Visual Diff Reconciliation */}
-                  <div className="section-card glow-card" onMouseMove={trackGlow}>
-                    <div className="section-title">
-                      <span>
-                        <GitCompare size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "#a78bfa" }} />
-                        {selectedRun.doc_type === "crossborder_invoice"
-                          ? "ERP PO Reconciliation Diff"
-                          : "MES Spec & AQL Reconciliation"}
-                      </span>
-                      <span className={activeMaster ? "badge badge-ok" : "badge badge-err"}>
-                        <DbIcon size={10} style={{ marginRight: 4 }} />
-                        {activeMaster ? "Master Matched" : "Master Missing"}
-                      </span>
-                    </div>
-
-                    {!activeMaster ? (
-                      <div style={{ color: "#fda4af", fontSize: 12 }}>
-                        No matching master record found in{" "}
-                        {selectedRun.doc_type === "crossborder_invoice" ? "ERP PO table" : "MES BOM specs"}.
-                        Routed safely to HITL manual review.
-                      </div>
-                    ) : (
-                      <>
-                        <table className="diff-table">
-                          <thead>
-                            <tr>
-                              <th>Field</th>
-                              <th>Document Value</th>
-                              <th>Master Expected</th>
-                              <th>Status</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {diffRows.map((row) => (
-                              <tr
-                                key={row.label}
-                                className={row.match ? "diff-row-match" : "diff-row-mismatch"}
-                              >
-                                <td>{row.label}</td>
-                                <td className="mono">{row.docVal}</td>
-                                <td className="mono">{row.masterVal}</td>
-                                <td>{row.match ? "✓ OK" : "✗ DIFF"}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-
-                        {gaugeData && (
-                          <div className="gauge-wrap">
-                            <div className="row-between">
-                              <span style={{ fontSize: 11, fontWeight: 600, color: "#e2e8f0" }}>
-                                <Gauge size={12} style={{ verticalAlign: "middle", marginRight: 5 }} />
-                                Dimensional Tolerance Gauge
-                              </span>
-                              <span className={gaugeData.inSpec ? "badge badge-ok" : "badge badge-err"}>
-                                {gaugeData.measured.toFixed(2)} {gaugeData.unit} (
-                                {gaugeData.inSpec ? "IN SPEC" : "OUT OF SPEC"})
-                              </span>
-                            </div>
-                            <div className="gauge-bar">
-                              <div
-                                className="gauge-safe-zone"
-                                style={{
-                                  left: `${gaugeData.safeLeft}%`,
-                                  width: `${gaugeData.safeWidth}%`,
-                                }}
-                              />
-                              <div
-                                className={`gauge-marker ${gaugeData.inSpec ? "ok" : "bad"}`}
-                                style={{ left: `${gaugeData.markerPct}%` }}
-                                title={`Measured: ${gaugeData.measured} ${gaugeData.unit}`}
-                              />
-                            </div>
-                            <div className="gauge-labels mono">
-                              <span>LSL: {gaugeData.specMin.toFixed(2)} {gaugeData.unit}</span>
-                              <span>Safe Zone</span>
-                              <span>USL: {gaugeData.specMax.toFixed(2)} {gaugeData.unit}</span>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {/* Rule Checks */}
-                  <div className="section-card glow-card" onMouseMove={trackGlow}>
-                    <div className="section-title">
-                      <span>
-                        <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-                        Deterministic Rule Checks ({selectedRun.issues.length})
-                      </span>
-                      {selectedRun.issues.length === 0 && (
-                        <span className="badge badge-ok">All Rules Passed</span>
+                  {/* TAB 1: Overview & Approval */}
+                  {activeTab === "overview" && (
+                    <>
+                      {verdict && (
+                        <div className={`verdict-banner ${verdict.tone}`}>
+                          {verdict.tone === "ok" ? (
+                            <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                          ) : verdict.tone === "warn" ? (
+                            <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                          ) : (
+                            <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                          )}
+                          <div>{verdict.text}</div>
+                        </div>
                       )}
-                    </div>
-                    {selectedRun.issues.length === 0 ? (
-                      <div style={{ color: "#34d399", fontSize: 12 }}>
-                        <CheckCircle2 size={14} style={{ verticalAlign: "middle", marginRight: 5 }} />
-                        Arithmetic, invariants, and ERP/MES master reconciliation passed.
+
+                      {selectedRun.status === "awaiting_approval" && (
+                        <div className="section-card glow-card highlight-warn" onMouseMove={trackGlow}>
+                          <div className="section-title">
+                            <span>
+                              {t.hitlGate} (v{selectedRun.version})
+                            </span>
+                            <span className="badge badge-warn">A / R</span>
+                          </div>
+                          <input
+                            className="field-input"
+                            placeholder={t.notePlaceholder}
+                            value={reviewComment}
+                            onChange={(e) => setReviewComment(e.target.value)}
+                            style={{ marginBottom: 10 }}
+                          />
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button
+                              ref={approveBtnRef}
+                              className="btn btn-approve"
+                              disabled={busy}
+                              onClick={() => handleReview("approve")}
+                            >
+                              <CheckCircle2 size={14} /> {t.approveBtn}
+                            </button>
+                            <button
+                              ref={rejectBtnRef}
+                              className="btn btn-reject"
+                              disabled={busy}
+                              onClick={() => handleReview("reject")}
+                            >
+                              <XCircle size={14} /> {t.rejectBtn}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="section-card glow-card" onMouseMove={trackGlow}>
+                        <div className="section-title">
+                          <span>
+                            <GitCompare
+                              size={13}
+                              style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }}
+                            />
+                            {selectedRun.doc_type === "crossborder_invoice" ? t.erpDiff : t.mesDiff}
+                          </span>
+                          <span className={activeMaster ? "badge badge-ok" : "badge badge-err"}>
+                            <DbIcon size={10} style={{ marginRight: 4 }} />
+                            {activeMaster ? t.masterMatched : t.masterMissing}
+                          </span>
+                        </div>
+
+                        {!activeMaster ? (
+                          <div style={{ color: "var(--err-text)", fontSize: 12 }}>
+                            {t.masterMissingMsg}
+                          </div>
+                        ) : (
+                          <>
+                            <table className="diff-table">
+                              <thead>
+                                <tr>
+                                  <th>{t.colField}</th>
+                                  <th>{t.colDocVal}</th>
+                                  <th>{t.colMasterVal}</th>
+                                  <th>{t.colStatus}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {diffRows.map((row) => (
+                                  <tr
+                                    key={row.label}
+                                    className={row.match ? "diff-row-match" : "diff-row-mismatch"}
+                                  >
+                                    <td>{row.label}</td>
+                                    <td className="mono">{row.docVal}</td>
+                                    <td className="mono">{row.masterVal}</td>
+                                    <td>{row.match ? t.statusOk : t.statusDiff}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+
+                            {gaugeData && (
+                              <div className="gauge-wrap">
+                                <div className="row-between">
+                                  <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-strong)" }}>
+                                    <Gauge size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                                    {t.tolGauge}
+                                  </span>
+                                  <span className={gaugeData.inSpec ? "badge badge-ok" : "badge badge-err"}>
+                                    {gaugeData.measured.toFixed(2)} {gaugeData.unit} (
+                                    {gaugeData.inSpec ? t.inSpec : t.outOfSpec})
+                                  </span>
+                                </div>
+                                <div className="gauge-bar">
+                                  <div
+                                    className="gauge-safe-zone"
+                                    style={{
+                                      left: `${gaugeData.safeLeft}%`,
+                                      width: `${gaugeData.safeWidth}%`,
+                                    }}
+                                  />
+                                  <div
+                                    className={`gauge-marker ${gaugeData.inSpec ? "ok" : "bad"}`}
+                                    style={{ left: `${gaugeData.markerPct}%` }}
+                                  />
+                                </div>
+                                <div className="gauge-labels mono">
+                                  <span>LSL: {gaugeData.specMin.toFixed(2)} {gaugeData.unit}</span>
+                                  <span>{t.safeZone}</span>
+                                  <span>USL: {gaugeData.specMax.toFixed(2)} {gaugeData.unit}</span>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
                       </div>
-                    ) : (
-                      selectedRun.issues.map((issue, idx) => (
-                        <div
-                          key={`${issue.code}-${idx}`}
-                          className={`issue-item ${issue.severity}`}
-                          onMouseEnter={() => focusFields(issue.field_keys)}
-                          onMouseLeave={() => setHighlightedKeys([])}
-                        >
-                          <div className="row-between">
-                            <strong style={{ fontSize: 12 }}>
-                              <AlertTriangle
-                                size={13}
-                                style={{ verticalAlign: "middle", marginRight: 5 }}
-                              />
-                              {issue.code}
-                            </strong>
-                            <span className="mono" style={{ fontSize: 11 }}>
-                              {issue.expected ? `exp: ${issue.expected}` : ""}
+
+                      <div className="section-card glow-card" onMouseMove={trackGlow}>
+                        <div className="section-title">
+                          <span>
+                            <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                            {t.ruleChecks} ({selectedRun.issues.length})
+                          </span>
+                          {selectedRun.issues.length === 0 && (
+                            <span className="badge badge-ok">{t.allPassed}</span>
+                          )}
+                        </div>
+                        {selectedRun.issues.length === 0 ? (
+                          <div style={{ color: "var(--ok-text)", fontSize: 12 }}>
+                            <CheckCircle2 size={14} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                            {t.allPassedMsg}
+                          </div>
+                        ) : (
+                          selectedRun.issues.map((issue, idx) => (
+                            <div
+                              key={`${issue.code}-${idx}`}
+                              className={`issue-item ${issue.severity}`}
+                              onMouseEnter={() => focusFields(issue.field_keys)}
+                              onMouseLeave={() => setHighlightedKeys([])}
+                            >
+                              <div className="row-between">
+                                <strong style={{ fontSize: 12 }}>
+                                  <AlertTriangle size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                                  {issue.code}
+                                </strong>
+                                <span className="mono" style={{ fontSize: 11 }}>
+                                  {issue.expected ? `exp: ${issue.expected}` : ""}
+                                </span>
+                              </div>
+                              <div style={{ marginTop: 3, fontSize: 12 }}>{issue.message}</div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* TAB 2: Extracted Fields */}
+                  {activeTab === "fields" && (
+                    <div className="section-card glow-card" onMouseMove={trackGlow}>
+                      <div className="section-title">
+                        <span>{t.extractedFields}</span>
+                        <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          {selectedRun.status === "awaiting_approval" ? t.editable : t.locked}
+                        </span>
+                      </div>
+                      {selectedRun.fields.map((f) => {
+                        const isFocused = highlightedKeys.includes(f.key);
+                        const hasIssue = issueFieldSet.has(f.key);
+                        return (
+                          <div
+                            key={f.key}
+                            className={`field-row ${isFocused ? "active" : ""} ${
+                              hasIssue ? "has-issue" : ""
+                            }`}
+                            onMouseEnter={() => focusFields([f.key])}
+                            onMouseLeave={() => setHighlightedKeys([])}
+                          >
+                            <label style={{ fontWeight: 500, fontSize: 11.5 }}>
+                              {localizeField(f.key, f.label, lang)}
+                              {f.source === "human_override" && (
+                                <span className="badge badge-ok" style={{ marginLeft: 4, fontSize: 9.5 }}>
+                                  {t.edited}
+                                </span>
+                              )}
+                            </label>
+                            <input
+                              className="field-input"
+                              value={fieldEdits[f.key] ?? f.value}
+                              disabled={selectedRun.status !== "awaiting_approval"}
+                              onChange={(e) =>
+                                setFieldEdits((prev) => ({ ...prev, [f.key]: e.target.value }))
+                              }
+                            />
+                            <span
+                              className="mono"
+                              style={{
+                                textAlign: "right",
+                                color: f.confidence < 0.85 ? "var(--warn-text)" : "var(--ok-text)",
+                              }}
+                            >
+                              {Math.round(f.confidence * 100)}%
                             </span>
                           </div>
-                          <div style={{ marginTop: 3, fontSize: 12 }}>{issue.message}</div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  {/* HITL Approval Gate */}
-                  {selectedRun.status === "awaiting_approval" && (
-                    <div className="section-card glow-card highlight-warn" onMouseMove={trackGlow}>
-                      <div className="section-title">
-                        <span>Human-in-the-Loop Gate (Optimistic Lock v{selectedRun.version})</span>
-                        <span className="badge badge-warn">A / R</span>
-                      </div>
-                      <input
-                        className="field-input"
-                        placeholder="Optional reviewer note (recorded in immutable audit log)..."
-                        value={reviewComment}
-                        onChange={(e) => setReviewComment(e.target.value)}
-                        style={{ marginBottom: 10 }}
-                      />
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <button
-                          ref={approveBtnRef}
-                          className="btn btn-approve"
-                          disabled={busy}
-                          onClick={() => handleReview("approve")}
-                        >
-                          <CheckCircle2 size={14} /> Approve & Dispatch MCP
-                        </button>
-                        <button
-                          ref={rejectBtnRef}
-                          className="btn btn-reject"
-                          disabled={busy}
-                          onClick={() => handleReview("reject")}
-                        >
-                          <XCircle size={14} /> Reject & Open NCR
-                        </button>
-                      </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  {/* Extracted Fields */}
-                  <div className="section-card glow-card" onMouseMove={trackGlow}>
-                    <div className="section-title">
-                      <span>Extracted Fields (Hover to glow BBox)</span>
-                      <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                        {selectedRun.status === "awaiting_approval" ? "Editable" : "Locked"}
-                      </span>
-                    </div>
-                    {selectedRun.fields.map((f) => {
-                      const isFocused = highlightedKeys.includes(f.key);
-                      const hasIssue = issueFieldSet.has(f.key);
-                      return (
-                        <div
-                          key={f.key}
-                          className={`field-row ${isFocused ? "active" : ""} ${
-                            hasIssue ? "has-issue" : ""
-                          }`}
-                          onMouseEnter={() => focusFields([f.key])}
-                          onMouseLeave={() => setHighlightedKeys([])}
-                        >
-                          <label style={{ fontWeight: 500, fontSize: 11.5 }}>
-                            {f.label}
-                            {f.source === "human_override" && (
-                              <span className="badge badge-ok" style={{ marginLeft: 4, fontSize: 9.5 }}>
-                                edited
+                  {/* TAB 3: Telemetry & MCP Trace */}
+                  {activeTab === "telemetry" && (
+                    <>
+                      <div className="section-card glow-card" onMouseMove={trackGlow}>
+                        <div className="section-title">
+                          <span>
+                            <Terminal size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }} />
+                            {t.telemetryTitle}
+                          </span>
+                          <span className="mono" style={{ fontSize: 10.5, color: isStreaming ? "var(--accent-text)" : "var(--text-muted)" }}>
+                            {isStreaming ? t.streamingDot : t.idle}
+                          </span>
+                        </div>
+                        <div className="terminal-box" ref={terminalRef}>
+                          {logs.map((entry) => (
+                            <div key={entry.id} className="term-line">
+                              <span className="term-ts">{entry.timestamp}</span>
+                              <span className={`term-tag ${entry.tag}`}>[{entry.tag}]</span>
+                              <span className="term-msg">
+                                {entry.message}
+                                {entry.latencyMs !== undefined ? ` (${entry.latencyMs}ms)` : ""}
                               </span>
-                            )}
-                          </label>
-                          <input
-                            className="field-input"
-                            value={fieldEdits[f.key] ?? f.value}
-                            disabled={selectedRun.status !== "awaiting_approval"}
-                            onChange={(e) =>
-                              setFieldEdits((prev) => ({ ...prev, [f.key]: e.target.value }))
-                            }
-                          />
-                          <span
-                            className="mono"
-                            style={{
-                              textAlign: "right",
-                              color: f.confidence < 0.85 ? "#fbbf24" : "#34d399",
-                            }}
-                          >
-                            {Math.round(f.confidence * 100)}%
-                          </span>
+                            </div>
+                          ))}
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* MCP Trace */}
-                  <div className="section-card glow-card" onMouseMove={trackGlow}>
-                    <div className="section-title">
-                      <span>
-                        <Wrench size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "#a78bfa" }} />
-                        MCP Tool Execution Trace ({selectedRun.mcp_calls.length})
-                      </span>
-                    </div>
-                    {selectedRun.mcp_calls.map((c) => (
-                      <div key={c.id} className="trace-item">
-                        <div className="row-between">
-                          <strong className="mono" style={{ color: "#c4b5fd" }}>
-                            {c.tool_name}
-                          </strong>
-                          <span className="mono" style={{ color: "var(--text-muted)" }}>
-                            {c.latency_ms}ms {c.idempotent_replay ? "· REPLAY" : ""}
-                          </span>
-                        </div>
-                        <pre
-                          className="mono"
-                          style={{
-                            margin: "4px 0 0 0",
-                            padding: 7,
-                            background: "rgba(3, 7, 18, 0.78)",
-                            border: "1px solid rgba(148, 163, 184, 0.14)",
-                            borderRadius: 5,
-                            overflowX: "auto",
-                            color: "#cbd5e1",
-                          }}
-                        >
-                          {JSON.stringify({ args: c.arguments, result: c.result }, null, 2)}
-                        </pre>
                       </div>
-                    ))}
-                  </div>
+
+                      <div className="section-card glow-card" onMouseMove={trackGlow}>
+                        <div className="section-title">
+                          <span>
+                            <Wrench size={13} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--accent)" }} />
+                            {t.mcpTraceTitle} ({selectedRun.mcp_calls.length})
+                          </span>
+                        </div>
+                        {selectedRun.mcp_calls.map((c) => (
+                          <div key={c.id} className="trace-item">
+                            <div className="row-between">
+                              <strong className="mono" style={{ color: "var(--accent-text)" }}>
+                                {c.tool_name}
+                              </strong>
+                              <span className="mono" style={{ color: "var(--text-muted)" }}>
+                                {c.latency_ms}ms {c.idempotent_replay ? "· REPLAY" : ""}
+                              </span>
+                            </div>
+                            <pre className="mono trace-pre">
+                              {JSON.stringify({ args: c.arguments, result: c.result }, null, 2)}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </div>
           </section>
         </main>
 
-        {/* Eval Benchmark Modal */}
+        {/* Full-screen Drag & Drop Overlay */}
+        {dragActive && (
+          <div className="dropzone-overlay">
+            <div className="dropzone-card">
+              <Upload size={40} color="var(--accent)" style={{ marginBottom: 12 }} />
+              <div style={{ fontSize: 18, fontWeight: 700, color: "var(--text-strong)", marginBottom: 6 }}>
+                {t.dropTitle}
+              </div>
+              <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{t.dropSub}</div>
+            </div>
+          </div>
+        )}
+
+        {/* Toast Notifications */}
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((msg) => (
+            <div key={msg.id} className={`toast-item ${msg.tone}`}>
+              {msg.tone === "ok" && <CheckCircle2 size={14} color="var(--ok)" />}
+              {msg.tone === "warn" && <AlertTriangle size={14} color="var(--warn)" />}
+              {msg.tone === "err" && <XCircle size={14} color="var(--err)" />}
+              {msg.tone === "info" && <Sparkles size={14} color="var(--accent)" />}
+              <span>{msg.text}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Eval Modal */}
         {showEvalModal && (
           <div className="modal-backdrop" onClick={() => setShowEvalModal(false)}>
             <div className="modal-card" onClick={(e) => e.stopPropagation()}>
               <div className="row-between">
-                <h3 style={{ margin: 0, color: "#f8fafc" }}>DocFlow-Agent Eval Benchmark</h3>
+                <h3 style={{ margin: 0, color: "var(--text-strong)" }}>{t.evalTitle}</h3>
                 <button className="btn" onClick={() => setShowEvalModal(false)}>
-                  Close
+                  {t.close}
                 </button>
               </div>
               {!evalReport?.available ? (
                 <p style={{ color: "var(--text-muted)" }}>
-                  No benchmark report found yet. Run <code>uv run python evals/run_eval.py</code> in{" "}
-                  <code>backend/</code>.
+                  Run <code>uv run python evals/run_eval.py</code> in <code>backend/</code>.
                 </p>
               ) : (
                 <>
@@ -1300,36 +1510,33 @@ export default function App() {
                       <div className="kpi-val">
                         {((evalReport.field_exact_match ?? 0) * 100).toFixed(1)}%
                       </div>
-                      <div className="kpi-label">Field Exact Match</div>
+                      <div className="kpi-label">{t.kpiMatch}</div>
                     </div>
                     <div className="kpi-box">
-                      <div className="kpi-val" style={{ color: "#34d399" }}>
+                      <div className="kpi-val" style={{ color: "var(--ok-text)" }}>
                         {((evalReport.anomaly_recall ?? 0) * 100).toFixed(1)}%
                       </div>
-                      <div className="kpi-label">Anomaly Recall</div>
+                      <div className="kpi-label">{t.kpiRecall}</div>
                     </div>
                     <div className="kpi-box">
-                      <div className="kpi-val" style={{ color: "#fbbf24" }}>
+                      <div className="kpi-val" style={{ color: "var(--warn-text)" }}>
                         {evalReport.p95_latency_ms} ms
                       </div>
-                      <div className="kpi-label">P95 Latency (incl. OCR)</div>
+                      <div className="kpi-label">{t.kpiP95}</div>
                     </div>
                     <div className="kpi-box">
-                      <div className="kpi-val" style={{ color: "#a78bfa" }}>
-                        {evalReport.token_savings_pct}%
-                      </div>
-                      <div className="kpi-label">Token Saved vs Full VLM</div>
+                      <div className="kpi-val">{evalReport.token_savings_pct}%</div>
+                      <div className="kpi-label">{t.kpiToken}</div>
                     </div>
                   </div>
-
                   <table className="eval-table">
                     <thead>
                       <tr>
-                        <th>Fixture ID</th>
+                        <th>ID</th>
                         <th>Scenario</th>
-                        <th>Field Acc</th>
+                        <th>Acc</th>
                         <th>Expected → Detected</th>
-                        <th>Triggered Rules</th>
+                        <th>Rules</th>
                         <th>Latency</th>
                       </tr>
                     </thead>
@@ -1337,12 +1544,12 @@ export default function App() {
                       {evalReport.cases?.map((c) => (
                         <tr key={c.id}>
                           <td className="mono">{c.id}</td>
-                          <td>{c.doc_type}</td>
+                          <td>{localizeDocType(c.doc_type as DocumentType, lang)}</td>
                           <td>{(c.field_accuracy * 100).toFixed(0)}%</td>
                           <td>
-                            {c.expected_anomaly ? "Anomaly" : "Clean"} →{" "}
-                            <strong style={{ color: c.detected_anomaly ? "#fbbf24" : "#34d399" }}>
-                              {c.detected_anomaly ? "HITL" : "Auto"}
+                            {c.expected_anomaly ? (lang === "zh" ? "异常" : "Anomaly") : (lang === "zh" ? "正常" : "Clean")} →{" "}
+                            <strong style={{ color: c.detected_anomaly ? "var(--warn-text)" : "var(--ok-text)" }}>
+                              {c.detected_anomaly ? (lang === "zh" ? "人工复核" : "HITL") : (lang === "zh" ? "自动放行" : "Auto")}
                             </strong>
                           </td>
                           <td className="mono">{c.issue_codes.join(", ") || "—"}</td>
@@ -1357,38 +1564,38 @@ export default function App() {
           </div>
         )}
 
-        {/* Keyboard Shortcuts Modal */}
+        {/* Shortcuts Modal */}
         {showShortcutsModal && (
           <div className="modal-backdrop" onClick={() => setShowShortcutsModal(false)}>
             <div className="modal-card" style={{ width: "min(440px, 90vw)" }} onClick={(e) => e.stopPropagation()}>
               <div className="row-between" style={{ marginBottom: 10 }}>
-                <h3 style={{ margin: 0, color: "#f8fafc" }}>Keyboard Shortcuts</h3>
+                <h3 style={{ margin: 0, color: "var(--text-strong)" }}>{t.shortcutsTitle}</h3>
                 <button className="btn" onClick={() => setShowShortcutsModal(false)}>
-                  Close
+                  {t.close}
                 </button>
               </div>
               <div className="shortcut-row">
-                <span>Switch workflow run</span>
+                <span>{t.scSwitch}</span>
                 <span><kbd className="kbd">↑</kbd> / <kbd className="kbd">↓</kbd></span>
               </div>
               <div className="shortcut-row">
-                <span>Approve awaiting run</span>
+                <span>{t.scApprove}</span>
                 <kbd className="kbd">A</kbd>
               </div>
               <div className="shortcut-row">
-                <span>Reject awaiting run</span>
+                <span>{t.scReject}</span>
                 <kbd className="kbd">R</kbd>
               </div>
               <div className="shortcut-row">
-                <span>Zoom document canvas</span>
+                <span>{t.scZoom}</span>
                 <span><kbd className="kbd">+</kbd> / <kbd className="kbd">-</kbd></span>
               </div>
               <div className="shortcut-row">
-                <span>Reset zoom & pan</span>
+                <span>{t.scReset}</span>
                 <kbd className="kbd">0</kbd>
               </div>
               <div className="shortcut-row" style={{ borderBottom: "none" }}>
-                <span>Close popover / modal</span>
+                <span>{t.scClose}</span>
                 <kbd className="kbd">Esc</kbd>
               </div>
             </div>

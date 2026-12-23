@@ -1,4 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type { ThemeMode } from "../i18n";
 
 export type FxMode = "vivid" | "minimal";
 
@@ -18,6 +19,7 @@ export interface ParticleFieldHandle {
 interface ParticleFieldProps {
   fxMode: FxMode;
   isScanning: boolean;
+  theme: ThemeMode;
 }
 
 interface AmbientParticle {
@@ -26,7 +28,7 @@ interface AmbientParticle {
   vx: number;
   vy: number;
   radius: number;
-  color: string;
+  colorIndex: number;
   alpha: number;
   twinklePhase: number;
 }
@@ -51,13 +53,15 @@ interface ShockRing {
   alpha: number;
 }
 
-const AMBIENT_COLORS = ["#38bdf8", "#10b981", "#818cf8", "#22d3ee"];
+const DARK_COLORS = ["#38bdf8", "#10b981", "#818cf8", "#22d3ee"];
+const LIGHT_COLORS = ["#0284c7", "#0d9488", "#6366f1", "#0ea5e9"];
 
 export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>(
-  function ParticleField({ fxMode, isScanning }, ref) {
+  function ParticleField({ fxMode, isScanning, theme }, ref) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const fxModeRef = useRef<FxMode>(fxMode);
     const isScanningRef = useRef<boolean>(isScanning);
+    const themeRef = useRef<ThemeMode>(theme);
     const sparksRef = useRef<SparkParticle[]>([]);
     const ringsRef = useRef<ShockRing[]>([]);
     const mouseRef = useRef<{ x: number; y: number; active: boolean }>({
@@ -75,6 +79,10 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
       isScanningRef.current = isScanning;
     }, [isScanning]);
 
+    useEffect(() => {
+      themeRef.current = theme;
+    }, [theme]);
+
     useImperativeHandle(ref, () => ({
       triggerBurst({ x, y, color, secondaryColor, count = 28, ring = true }) {
         const mode = fxModeRef.current;
@@ -87,10 +95,10 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
             y,
             vx: Math.cos(angle) * speed,
             vy: Math.sin(angle) * speed - Math.random() * 0.8,
-            radius: 1.5 + Math.random() * 2.5,
+            radius: 1.5 + Math.random() * 2.4,
             color: i % 3 === 0 && secondaryColor ? secondaryColor : color,
-            alpha: 0.95,
-            decay: 0.018 + Math.random() * 0.016,
+            alpha: 0.92,
+            decay: 0.019 + Math.random() * 0.016,
           });
         }
         if (ring && mode === "vivid") {
@@ -98,9 +106,9 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
             x,
             y,
             radius: 8,
-            maxRadius: 120 + Math.random() * 40,
+            maxRadius: 118 + Math.random() * 36,
             color,
-            alpha: 0.72,
+            alpha: 0.65,
           });
         }
       },
@@ -129,15 +137,14 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
       };
       resize();
 
-      const maxParticles = 58;
-      const ambient: AmbientParticle[] = Array.from({ length: maxParticles }, (_, i) => ({
+      const ambient: AmbientParticle[] = Array.from({ length: 54 }, (_, i) => ({
         x: Math.random() * width,
         y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.42,
-        vy: (Math.random() - 0.5) * 0.42,
-        radius: 1.1 + Math.random() * 2.0,
-        color: AMBIENT_COLORS[i % AMBIENT_COLORS.length],
-        alpha: 0.25 + Math.random() * 0.42,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: (Math.random() - 0.5) * 0.4,
+        radius: 1.3 + Math.random() * 2.1,
+        colorIndex: i % 4,
+        alpha: 0.24 + Math.random() * 0.36,
         twinklePhase: Math.random() * Math.PI * 2,
       }));
 
@@ -158,39 +165,37 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
         ctx.clearRect(0, 0, width, height);
 
         const mode = fxModeRef.current;
+        const isDark = themeRef.current === "dark";
+        const palette = isDark ? DARK_COLORS : LIGHT_COLORS;
         const vivid = mode === "vivid" && !reducedMotion;
         const activeCount = vivid ? ambient.length : 14;
         const mouse = mouseRef.current;
 
-        // 1. Update & draw ambient luminous particles
         for (let i = 0; i < activeCount; i++) {
           const p = ambient[i];
           if (!reducedMotion) {
             const speedScale = vivid ? 1.0 : 0.35;
             p.x += p.vx * speedScale;
             p.y += p.vy * speedScale;
-            p.twinklePhase += 0.025;
+            p.twinklePhase += 0.024;
 
             if (vivid && mouse.active) {
               const dx = mouse.x - p.x;
               const dy = mouse.y - p.y;
               const dist = Math.hypot(dx, dy);
               if (dist > 8 && dist < 155) {
-                const pull = (1 - dist / 155) * 0.032;
+                const pull = (1 - dist / 155) * 0.03;
                 p.vx += (dx / dist) * pull;
                 p.vy += (dy / dist) * pull;
               }
             }
 
-            // Gentle velocity damping
             p.vx *= 0.992;
             p.vy *= 0.992;
-            // Minimum drift
             if (Math.hypot(p.vx, p.vy) < 0.08) {
               p.vx += (Math.random() - 0.5) * 0.06;
               p.vy += (Math.random() - 0.5) * 0.06;
             }
-
             if (p.x < -10) p.x = width + 10;
             if (p.x > width + 10) p.x = -10;
             if (p.y < -10) p.y = height + 10;
@@ -198,31 +203,33 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
           }
 
           const twinkle = 0.72 + Math.sin(p.twinklePhase) * 0.28;
-          const drawAlpha = p.alpha * twinkle * (vivid ? 1 : 0.55);
+          const color = palette[p.colorIndex];
+          const drawAlpha = p.alpha * twinkle * (vivid ? (isDark ? 1 : 0.78) : 0.45);
 
           ctx.save();
           ctx.globalAlpha = drawAlpha;
           if (vivid) {
-            ctx.shadowBlur = 10;
-            ctx.shadowColor = p.color;
+            ctx.shadowBlur = isDark ? 10 : 6;
+            ctx.shadowColor = color;
           }
-          ctx.fillStyle = p.color;
+          ctx.fillStyle = color;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
 
-        // 2. Subtle constellation links between nearby particles & mouse cursor
         if (vivid) {
-          ctx.lineWidth = 0.8;
+          ctx.lineWidth = 0.85;
           for (let i = 0; i < activeCount; i++) {
             const a = ambient[i];
             for (let j = i + 1; j < activeCount; j++) {
               const b = ambient[j];
               const d = Math.hypot(a.x - b.x, a.y - b.y);
               if (d < 125) {
-                ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - d / 125) * 0.16})`;
+                ctx.strokeStyle = isDark
+                  ? `rgba(56, 189, 248, ${(1 - d / 125) * 0.16})`
+                  : `rgba(2, 132, 199, ${(1 - d / 125) * 0.13})`;
                 ctx.beginPath();
                 ctx.moveTo(a.x, a.y);
                 ctx.lineTo(b.x, b.y);
@@ -232,7 +239,9 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
             if (mouse.active) {
               const dm = Math.hypot(a.x - mouse.x, a.y - mouse.y);
               if (dm < 150) {
-                ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - dm / 150) * 0.34})`;
+                ctx.strokeStyle = isDark
+                  ? `rgba(56, 189, 248, ${(1 - dm / 150) * 0.34})`
+                  : `rgba(2, 132, 199, ${(1 - dm / 150) * 0.25})`;
                 ctx.beginPath();
                 ctx.moveTo(a.x, a.y);
                 ctx.lineTo(mouse.x, mouse.y);
@@ -242,7 +251,6 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
           }
         }
 
-        // 3. Laser scan spark emission across center document viewport while streaming
         if (isScanningRef.current && vivid) {
           scanSweepRef.current = (scanSweepRef.current + 0.025) % (Math.PI * 2);
           const scanY = height * (0.2 + 0.65 * (0.5 - 0.5 * Math.cos(scanSweepRef.current)));
@@ -254,25 +262,24 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
               y: scanY + (Math.random() - 0.5) * 6,
               vx: (Math.random() - 0.5) * 1.9,
               vy: -0.6 - Math.random() * 1.5,
-              radius: 1.2 + Math.random() * 1.6,
-              color: Math.random() > 0.3 ? "#38bdf8" : "#7dd3fc",
+              radius: 1.3 + Math.random() * 1.6,
+              color: isDark ? "#38bdf8" : "#0284c7",
               alpha: 0.9,
               decay: 0.032,
             });
           }
         }
 
-        // 4. Expanding neon shockwave rings
         const nextRings: ShockRing[] = [];
         for (const r of ringsRef.current) {
           r.radius += (r.maxRadius - r.radius) * 0.1 + 1.8;
           r.alpha *= 0.92;
           if (r.alpha > 0.02 && r.radius < r.maxRadius) {
             ctx.save();
-            ctx.globalAlpha = r.alpha;
+            ctx.globalAlpha = r.alpha * (isDark ? 1 : 0.72);
             ctx.strokeStyle = r.color;
             ctx.lineWidth = 2.2;
-            ctx.shadowBlur = 14;
+            ctx.shadowBlur = isDark ? 14 : 8;
             ctx.shadowColor = r.color;
             ctx.beginPath();
             ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
@@ -283,7 +290,6 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
         }
         ringsRef.current = nextRings;
 
-        // 5. Event-driven burst spark particles
         const nextSparks: SparkParticle[] = [];
         for (const s of sparksRef.current) {
           s.x += s.vx;
@@ -295,7 +301,7 @@ export const ParticleField = forwardRef<ParticleFieldHandle, ParticleFieldProps>
             ctx.save();
             ctx.globalAlpha = s.alpha;
             ctx.fillStyle = s.color;
-            ctx.shadowBlur = vivid ? 12 : 4;
+            ctx.shadowBlur = vivid ? (isDark ? 12 : 6) : 3;
             ctx.shadowColor = s.color;
             ctx.beginPath();
             ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);

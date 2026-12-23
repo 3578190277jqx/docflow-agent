@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Cpu, Maximize2, Move, X, ZoomIn, ZoomOut } from "lucide-react";
+import { localizeField, localizeSource, UI, type Lang } from "../i18n";
 import type { ExtractedField, WorkflowRun } from "../types";
 
 interface DocumentStageProps {
   run: WorkflowRun;
+  lang: Lang;
   currentPage: number;
   isStreaming: boolean;
   highlightedKeys: string[];
@@ -22,6 +24,7 @@ interface DocumentStageProps {
 
 export function DocumentStage({
   run,
+  lang,
   currentPage,
   isStreaming,
   highlightedKeys,
@@ -33,6 +36,7 @@ export function DocumentStage({
   onClearFocus,
   onApplyFieldEdit,
 }: DocumentStageProps) {
+  const t = UI[lang];
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ mx: number; my: number; px: number; py: number } | null>(null);
@@ -49,9 +53,7 @@ export function DocumentStage({
   }, [run.run_id, currentPage]);
 
   useEffect(() => {
-    if (zoom <= 1.0) {
-      setPan({ x: 0, y: 0 });
-    }
+    if (zoom <= 1.0) setPan({ x: 0, y: 0 });
   }, [zoom]);
 
   useEffect(() => {
@@ -63,9 +65,7 @@ export function DocumentStage({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && activePopoverKey) {
-        setActivePopoverKey(null);
-      }
+      if (e.key === "Escape" && activePopoverKey) setActivePopoverKey(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -81,13 +81,10 @@ export function DocumentStage({
       : null;
 
   function handleWheel(e: React.WheelEvent<HTMLDivElement>) {
-    if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
-      // Smooth zoom when user scrolls wheel inside canvas while holding Ctrl or when zoomed in
-      if (e.ctrlKey || e.metaKey || zoom > 1.0) {
-        e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.14 : -0.14;
-        onZoomChange(Math.max(0.6, Math.min(2.4, Number((zoom + delta).toFixed(2)))));
-      }
+    if (e.ctrlKey || e.metaKey || zoom > 1.0) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.14 : -0.14;
+      onZoomChange(Math.max(0.6, Math.min(2.4, Number((zoom + delta).toFixed(2)))));
     }
   }
 
@@ -119,7 +116,7 @@ export function DocumentStage({
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
-        // ignore if already released
+        // ignore
       }
     }
   }
@@ -147,7 +144,6 @@ export function DocumentStage({
     setActivePopoverKey(null);
   }
 
-  // Clamp inline popover cleanly inside the document frame using % coordinates
   const popoverStyle: React.CSSProperties = activePopoverField?.bbox
     ? (() => {
         const b = activePopoverField.bbox;
@@ -163,12 +159,11 @@ export function DocumentStage({
 
   return (
     <div className="stage-shell">
-      {/* Floating Zoom / Pan Toolbar */}
       <div className="stage-toolbar">
         <button
           type="button"
           className="toolbar-btn"
-          title="Zoom Out (-)"
+          title="-"
           onClick={() => onZoomChange(Math.max(0.6, Number((zoom - 0.2).toFixed(2))))}
         >
           <ZoomOut size={13} />
@@ -177,28 +172,22 @@ export function DocumentStage({
         <button
           type="button"
           className="toolbar-btn"
-          title="Zoom In (+)"
+          title="+"
           onClick={() => onZoomChange(Math.min(2.4, Number((zoom + 0.2).toFixed(2))))}
         >
           <ZoomIn size={13} />
         </button>
-        <button
-          type="button"
-          className="toolbar-btn"
-          title="Reset View (0 / Double-click)"
-          onClick={handleResetView}
-        >
-          <Maximize2 size={12} /> Reset
+        <button type="button" className="toolbar-btn" title="0" onClick={handleResetView}>
+          <Maximize2 size={12} /> {t.resetView}
         </button>
         {zoom > 1.0 && (
           <span className="mono toolbar-hint">
             <Move size={11} style={{ verticalAlign: "middle", marginRight: 3 }} />
-            Drag
+            {t.dragHint}
           </span>
         )}
       </div>
 
-      {/* Interactive Zoomable Viewport */}
       <div
         className={`viewer-canvas ${zoom > 1.0 ? "can-pan" : ""} ${isDragging ? "dragging" : ""}`}
         onWheel={handleWheel}
@@ -220,7 +209,6 @@ export function DocumentStage({
             draggable={false}
           />
 
-          {/* Enhanced Laser Scan Trail + Corner HUD Brackets */}
           {isStreaming && (
             <>
               <div className="scan-veil" />
@@ -233,31 +221,27 @@ export function DocumentStage({
             </>
           )}
 
-          {/* Neon SVG BBoxes */}
-          <svg
-            className="bbox-overlay"
-            viewBox="0 0 1000 1000"
-            preserveAspectRatio="none"
-          >
+          <svg className="bbox-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none">
             {run.fields.map((f) => {
               if (!f.bbox || f.bbox.page !== currentPage) return null;
               const isFocused = highlightedKeys.includes(f.key) || activePopoverKey === f.key;
               const hasIssue = issueFieldSet.has(f.key);
               const isLowConf = f.confidence < 0.85 && f.source !== "human_override";
               const stroke = hasIssue
-                ? "#f43f5e"
+                ? "#e11d48"
                 : isLowConf
-                ? "#f59e0b"
+                ? "#d97706"
                 : isFocused
-                ? "#38bdf8"
-                : "#10b981";
+                ? "#0284c7"
+                : "#059669";
               const fill = isFocused
-                ? "rgba(56, 189, 248, 0.25)"
+                ? "rgba(2, 132, 199, 0.2)"
                 : hasIssue
-                ? "rgba(244, 63, 94, 0.16)"
+                ? "rgba(225, 29, 72, 0.14)"
                 : isLowConf
-                ? "rgba(245, 158, 11, 0.18)"
-                : "rgba(16, 185, 129, 0.08)";
+                ? "rgba(217, 119, 6, 0.16)"
+                : "rgba(5, 150, 105, 0.08)";
+              const localLabel = localizeField(f.key, f.label, lang);
               return (
                 <rect
                   key={f.key}
@@ -273,9 +257,9 @@ export function DocumentStage({
                   style={{
                     cursor: "pointer",
                     filter: isFocused
-                      ? `drop-shadow(0 0 8px ${stroke})`
+                      ? `drop-shadow(0 0 7px ${stroke})`
                       : hasIssue
-                      ? `drop-shadow(0 0 5px ${stroke})`
+                      ? `drop-shadow(0 0 4px ${stroke})`
                       : "none",
                   }}
                   onMouseEnter={() => onFocusFields([f.key])}
@@ -285,8 +269,7 @@ export function DocumentStage({
                   onClick={(e) => openPopover(f, e)}
                 >
                   <title>
-                    Click to inspect/edit · {f.label}: {fieldEdits[f.key] ?? f.value} (
-                    {Math.round(f.confidence * 100)}%)
+                    {localLabel}: {fieldEdits[f.key] ?? f.value} ({Math.round(f.confidence * 100)}%)
                   </title>
                 </rect>
               );
@@ -294,7 +277,7 @@ export function DocumentStage({
 
             {focusedField?.bbox &&
               (() => {
-                const pillW = 260;
+                const pillW = 240;
                 const boxRight = focusedField.bbox.x1 * 1000 + 10;
                 const fitsRight = boxRight + pillW <= 990;
                 const pillX = fitsRight
@@ -307,6 +290,11 @@ export function DocumentStage({
                     ((focusedField.bbox.y0 + focusedField.bbox.y1) / 2) * 1000 - 11
                   )
                 );
+                const labelTxt = `${localizeField(
+                  focusedField.key,
+                  focusedField.label,
+                  lang
+                )}: ${fieldEdits[focusedField.key] ?? focusedField.value}`.slice(0, 26);
                 return (
                   <g pointerEvents="none">
                     <rect
@@ -314,31 +302,26 @@ export function DocumentStage({
                       y={pillY}
                       width={pillW}
                       height={22}
-                      rx={4}
-                      fill="#030712"
+                      rx={5}
+                      fill="#0f172a"
                       fillOpacity={0.94}
                       stroke="#38bdf8"
-                      strokeWidth={1.3}
+                      strokeWidth={1.2}
                     />
                     <text
                       x={pillX + 8}
                       y={pillY + 15}
-                      fill="#38bdf8"
+                      fill="#e0f2fe"
                       fontSize={12}
-                      fontFamily="ui-monospace, monospace"
-                      fontWeight={700}
+                      fontWeight={600}
                     >
-                      {`${focusedField.label}: ${fieldEdits[focusedField.key] ?? focusedField.value}`.slice(
-                        0,
-                        30
-                      )}
+                      {labelTxt}
                     </text>
                   </g>
                 );
               })()}
           </svg>
 
-          {/* Click-to-Edit Inline BBox Popover */}
           {activePopoverField && (
             <form
               ref={popoverRef}
@@ -348,8 +331,8 @@ export function DocumentStage({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="row-between" style={{ marginBottom: 6 }}>
-                <strong style={{ fontSize: 12, color: "#f8fafc" }}>
-                  {activePopoverField.label}
+                <strong style={{ fontSize: 12.5, color: "var(--text-strong)" }}>
+                  {localizeField(activePopoverField.key, activePopoverField.label, lang)}
                 </strong>
                 <button
                   type="button"
@@ -364,15 +347,15 @@ export function DocumentStage({
               <div className="row-between" style={{ marginBottom: 7, fontSize: 10.5 }}>
                 <span className="badge badge-cyan">
                   <Cpu size={10} style={{ marginRight: 4 }} />
-                  {activePopoverField.source}
+                  {localizeSource(activePopoverField.source, lang)}
                 </span>
                 <span
                   className="mono"
                   style={{
-                    color: activePopoverField.confidence < 0.85 ? "#fbbf24" : "#34d399",
+                    color: activePopoverField.confidence < 0.85 ? "var(--warn-text)" : "var(--ok-text)",
                   }}
                 >
-                  {Math.round(activePopoverField.confidence * 100)}% conf
+                  {Math.round(activePopoverField.confidence * 100)}% {t.confLabel}
                 </span>
               </div>
 
@@ -396,10 +379,9 @@ export function DocumentStage({
                     className="field-input"
                     value={draftVal}
                     onChange={(e) => setDraftVal(e.target.value)}
-                    placeholder="Enter corrected value"
                   />
                   <button type="submit" className="btn btn-primary" style={{ padding: "4px 9px" }}>
-                    <Check size={13} /> Apply
+                    <Check size={13} /> {t.applyBtn}
                   </button>
                 </div>
               ) : (
@@ -408,12 +390,12 @@ export function DocumentStage({
                   style={{
                     marginTop: 8,
                     padding: "5px 8px",
-                    borderRadius: 5,
-                    background: "rgba(3, 7, 18, 0.72)",
-                    color: "#e2e8f0",
+                    borderRadius: 6,
+                    background: "var(--surface-subtle)",
+                    color: "var(--text)",
                   }}
                 >
-                  {fieldEdits[activePopoverField.key] ?? activePopoverField.value} (locked)
+                  {fieldEdits[activePopoverField.key] ?? activePopoverField.value} {t.lockedSuffix}
                 </div>
               )}
             </form>
