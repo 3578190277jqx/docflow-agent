@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,7 @@ from PIL import Image
 from app.models import BBox
 
 _OCR_ENGINE: Any | None = None
+_OCR_LOCK = threading.Lock()
 
 
 @dataclass
@@ -48,9 +50,11 @@ def normalize_ocr_text(text: str) -> str:
 def get_ocr_engine() -> Any:
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
-        from rapidocr_onnxruntime import RapidOCR
+        with _OCR_LOCK:
+            if _OCR_ENGINE is None:
+                from rapidocr_onnxruntime import RapidOCR
 
-        _OCR_ENGINE = RapidOCR()
+                _OCR_ENGINE = RapidOCR()
     return _OCR_ENGINE
 
 

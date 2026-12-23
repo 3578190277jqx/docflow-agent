@@ -181,3 +181,128 @@ def test_sse_streaming_endpoint_emits_all_five_stages_and_master_snapshot(tmp_pa
         assert run["master_snapshot"] is not None
         assert expected_master_key in run["master_snapshot"]
 
+
+def test_human_correction_of_unregistered_part_updates_master_snapshot(tmp_path: Path) -> None:
+    if not (FIXTURES_DIR / "manifest.json").exists():
+        generate_all()
+    engine = DocFlowEngine(Database(tmp_path / "override_master.sqlite3"))
+    run = engine.ingest_and_process(
+        FIXTURES_DIR / "mfg_iqc_unknown_part_04.pdf",
+        "mfg_iqc_unknown_part_04.pdf",
+        DocumentType.MANUFACTURING_IQC,
+    )
+    assert run.status.value == "awaiting_approval"
+    assert run.master_snapshot is None
+
+    updated = engine.submit_approval(
+        run.run_id,
+        ApprovalRequest(
+            decision="approve",
+            version=1,
+            reviewer="qa-lead@demo.com",
+            comment="Mapped unregistered part to PN-SHAFT-12MM and confirmed 12.01mm.",
+            field_overrides={"part_no": "PN-SHAFT-12MM", "measured_value": "12.01"},
+        ),
+    )
+    assert updated.status.value == "dispatched"
+    assert updated.master_snapshot is not None
+    assert updated.master_snapshot["part_no"] == "PN-SHAFT-12MM"
+    assert updated.issues == []
+
+
+def test_multipage_scanned_pdf_runs_ocr_across_all_pages(tmp_path: Path) -> None:
+    import pymupdf as fitz
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from app.parser import parse_pdf_document
+
+    def make_raster_page(pdf_file: Path, lines: list[tuple[str, str]]) -> bytes:
+        c = canvas.Canvas(str(pdf_file), pagesize=A4)
+        _, h = A4
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(42, h - 60, "INCOMING QUALITY CONTROL (IQC) REPORT")
+        y = h - 120
+        c.setFont("Helvetica", 12)
+        for label, val in lines:
+            c.drawString(42, y, f"{label}: {val}")
+            y -= 32
+        c.save()
+        doc = fitz.open(str(pdf_file))
+        try:
+            return doc[0].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False).tobytes("png")
+        finally:
+            doc.close()
+
+    p1_png = make_raster_page(
+        tmp_path / "p1_src.pdf",
+        [
+            ("Report No.", "IQC-2026-991"),
+            ("Lot No.", "LOT-202612-MP1"),
+            ("Part No.", "PN-SHAFT-12MM"),
+            ("Supplier", "Suzhou Precision Metal Co."),
+        ],
+    )
+    p2_png = make_raster_page(
+        tmp_path / "p2_src.pdf",
+        [
+            ("Sample Size", "100"),
+            ("Defect Qty", "0"),
+            ("Measured Value (mm)", "12.02"),
+            ("Spec Range", "11.95 - 12.05 mm"),
+            ("Inspector", "L. Chen (QA-04)"),
+        ],
+    )
+
+    multi_pdf = tmp_path / "multipage_scan.pdf"
+    out_doc = fitz.open()
+    for img_bytes in (p1_png, p2_png):
+        page = out_doc.new_page(width=595, height=842)
+        page.insert_image(page.rect, stream=img_bytes)
+    out_doc.save(str(multi_pdf))
+    out_doc.close()
+
+    doc_type, fields, _, meta = parse_pdf_document(multi_pdf, DocumentType.MANUFACTURING_IQC)
+    assert doc_type == DocumentType.MANUFACTURING_IQC
+    assert meta.page_count == 2
+    assert meta.parser_mode == "rapidocr_onnx"
+    fmap = {f.key: f for f in fields}
+    assert fmap["report_no"].value == "IQC-2026-991"
+    assert fmap["report_no"].bbox is not None and fmap["report_no"].bbox.page == 1
+    assert fmap["measured_value"].value == "12.02"
+    assert fmap["measured_value"].bbox is not None and fmap["measured_value"].bbox.page == 2
+
+
+def test_api_upload_sse_stream_and_error_bounds(tmp_path: Path) -> None:
+    import json
+
+    client = _setup_isolated_app(tmp_path)
+
+    bad_ext = client.post(
+        "/api/documents/ingest/stream",
+        files={"file": ("malware.exe", b"MZ", "application/octet-stream")},
+    )
+    assert bad_ext.status_code == 400
+
+    empty_file = client.post(
+        "/api/documents/ingest/stream",
+        files={"file": ("blank.pdf", b"", "application/pdf")},
+    )
+    assert empty_file.status_code == 400
+
+    png_bytes = (FIXTURES_DIR / "cb_inv_scan_ocr_06.png").read_bytes()
+    with client.stream(
+        "POST",
+        "/api/documents/ingest/stream",
+        files={"file": ("scan_stream.png", png_bytes, "image/png")},
+        data={"doc_type": "crossborder_invoice"},
+    ) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers.get("content-type", "")
+        events = [json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")]
+
+    assert [e["stage"] for e in events] == ["ingest", "parse", "mcp_lookup", "validate", "decision"]
+    assert events[1]["parser_mode"] == "rapidocr_onnx"
+    assert events[-1]["event"] == "complete"
+    assert events[-1]["run"]["status"] == "dispatched"
+
+

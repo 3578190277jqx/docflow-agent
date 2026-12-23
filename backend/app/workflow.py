@@ -339,6 +339,7 @@ class DocFlowEngine:
             issues=revalidated_issues,
             events=new_events,
             mcp_calls=new_mcp_calls,
+            master_snapshot=external_record,
         )
         refreshed, _ = self.db.get_run(run_id)
         return refreshed

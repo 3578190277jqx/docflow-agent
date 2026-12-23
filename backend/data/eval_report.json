@@ -3,7 +3,7 @@
   "field_exact_match": 0.9921,
   "anomaly_recall": 1.0,
   "false_positive_rate": 0.0,
-  "p95_latency_ms": 2737.15,
+  "p95_latency_ms": 2657.7,
   "tiered_avg_tokens": 15.0,
   "full_vlm_baseline_tokens": 2400,
   "token_savings_pct": 99.4,
@@ -21,7 +21,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 16.54,
+      "latency_ms": 17.09,
       "estimated_tokens": 0
     },
     {
@@ -33,7 +33,7 @@
       "issue_codes": [
         "ARITHMETIC_MISMATCH"
       ],
-      "latency_ms": 10.72,
+      "latency_ms": 10.38,
       "estimated_tokens": 0
     },
     {
@@ -45,7 +45,7 @@
       "issue_codes": [
         "WEIGHT_INVERSION"
       ],
-      "latency_ms": 10.16,
+      "latency_ms": 9.83,
       "estimated_tokens": 0
     },
     {
@@ -57,7 +57,7 @@
       "issue_codes": [
         "ERP_QTY_MISMATCH"
       ],
-      "latency_ms": 10.02,
+      "latency_ms": 10.8,
       "estimated_tokens": 0
     },
     {
@@ -69,7 +69,7 @@
       "issue_codes": [
         "LOW_CONFIDENCE"
       ],
-      "latency_ms": 10.14,
+      "latency_ms": 10.2,
       "estimated_tokens": 180
     },
     {
@@ -79,7 +79,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 15.48,
+      "latency_ms": 14.64,
       "estimated_tokens": 0
     },
     {
@@ -91,7 +91,7 @@
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 10.99,
+      "latency_ms": 11.34,
       "estimated_tokens": 0
     },
     {
@@ -103,7 +103,7 @@
       "issue_codes": [
         "AQL_EXCEEDED"
       ],
-      "latency_ms": 10.93,
+      "latency_ms": 10.18,
       "estimated_tokens": 0
     },
     {
@@ -115,7 +115,7 @@
       "issue_codes": [
         "MES_SPEC_NOT_FOUND"
       ],
-      "latency_ms": 10.76,
+      "latency_ms": 9.96,
       "estimated_tokens": 0
     },
     {
@@ -125,7 +125,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 14.16,
+      "latency_ms": 14.35,
       "estimated_tokens": 0
     },
     {
@@ -135,7 +135,7 @@
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 2737.15,
+      "latency_ms": 2657.7,
       "estimated_tokens": 0
     },
     {
@@ -147,7 +147,7 @@
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 2151.98,
+      "latency_ms": 1970.34,
       "estimated_tokens": 0
     }
   ]

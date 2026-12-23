@@ -338,6 +338,7 @@ class Database:
         issues: list[ValidationIssue],
         events: list[AuditEvent],
         mcp_calls: list[McpCallRecord],
+        master_snapshot: dict[str, Any] | None = None,
     ) -> int:
         now = utc_now_iso()
         new_version = expected_version + 1
@@ -351,6 +352,7 @@ class Database:
                     approval_reason = ?,
                     fields_json = ?,
                     issues_json = ?,
+                    master_snapshot_json = ?,
                     updated_at = ?
                 WHERE run_id = ? AND version = ?
                 """,
@@ -361,6 +363,9 @@ class Database:
                     approval_reason,
                     json.dumps([f.model_dump() for f in fields], ensure_ascii=False),
                     json.dumps([i.model_dump() for i in issues], ensure_ascii=False),
+                    json.dumps(master_snapshot, ensure_ascii=False)
+                    if master_snapshot is not None
+                    else None,
                     now,
                     run_id,
                     expected_version,
