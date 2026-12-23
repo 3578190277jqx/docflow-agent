@@ -168,6 +168,27 @@ export interface AnalyticsSummary {
   recent_notifications: NotificationRecord[];
 }
 
+export interface ErpOrderRecord {
+  po_number: string;
+  supplier: string;
+  currency: string;
+  sku: string;
+  expected_qty: number;
+  expected_unit_price: number;
+  expected_total: number;
+  status: string;
+}
+
+export interface MesSpecRecord {
+  part_no: string;
+  part_name: string;
+  supplier: string;
+  spec_min: number;
+  spec_max: number;
+  unit: string;
+  aql_limit: number;
+}
+
 export interface EvalReport {
   available: boolean;
   total_documents?: number;

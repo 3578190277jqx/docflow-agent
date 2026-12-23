@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class DocumentType(str, Enum):
@@ -161,6 +161,33 @@ class NotificationRecord(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     status: str = "delivered_mock"
     created_at: str
+
+
+class ErpOrderUpsert(BaseModel):
+    po_number: str = Field(min_length=2, max_length=64)
+    supplier: str = Field(min_length=1, max_length=120)
+    currency: str = Field(default="USD", min_length=3, max_length=6)
+    sku: str = Field(min_length=1, max_length=64)
+    expected_qty: float = Field(gt=0)
+    expected_unit_price: float = Field(ge=0)
+    expected_total: float = Field(ge=0)
+    status: str = Field(default="open", max_length=32)
+
+
+class MesSpecUpsert(BaseModel):
+    part_no: str = Field(min_length=2, max_length=64)
+    part_name: str = Field(min_length=1, max_length=120)
+    supplier: str = Field(min_length=1, max_length=120)
+    spec_min: float
+    spec_max: float
+    unit: str = Field(default="mm", max_length=16)
+    aql_limit: float = Field(gt=0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "MesSpecUpsert":
+        if self.spec_max < self.spec_min:
+            raise ValueError("spec_max must be >= spec_min")
+        return self
 
 
 def utc_now_iso() -> str:

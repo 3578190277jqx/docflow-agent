@@ -47,8 +47,10 @@ import {
 import type {
   AnalyticsSummary,
   DocumentType,
+  ErpOrderRecord,
   EvalReport,
   FixtureItem,
+  MesSpecRecord,
   PipelineStage,
   PolicyConfig,
   StageState,
@@ -202,6 +204,23 @@ export default function App() {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showPolicyDrawer, setShowPolicyDrawer] = useState(false);
   const [showDashboardModal, setShowDashboardModal] = useState(false);
+  const [dashTab, setDashTab] = useState<"stats" | "master">("stats");
+  const [erpOrders, setErpOrders] = useState<ErpOrderRecord[]>([]);
+  const [mesSpecs, setMesSpecs] = useState<MesSpecRecord[]>([]);
+  const [newErp, setNewErp] = useState({
+    po_number: "",
+    sku: "",
+    expected_qty: "100",
+    expected_unit_price: "10.00",
+    supplier: "",
+  });
+  const [newMes, setNewMes] = useState({
+    part_no: "",
+    part_name: "",
+    spec_min: "10.00",
+    spec_max: "10.50",
+    aql_limit: "0.025",
+  });
   const [policy, setPolicy] = useState<PolicyConfig>({
     confidence_threshold: 0.85,
     price_tolerance: 0.01,
@@ -833,10 +852,86 @@ export default function App() {
   async function openDashboardModal() {
     setShowDashboardModal(true);
     try {
-      const res = await fetch(`${API_BASE}/api/analytics/summary`);
-      if (res.ok) setAnalytics(await res.json());
+      const [sumRes, erpRes, mesRes] = await Promise.all([
+        fetch(`${API_BASE}/api/analytics/summary`),
+        fetch(`${API_BASE}/api/master/erp`),
+        fetch(`${API_BASE}/api/master/mes`),
+      ]);
+      if (sumRes.ok) setAnalytics(await sumRes.json());
+      if (erpRes.ok) setErpOrders(await erpRes.json());
+      if (mesRes.ok) setMesSpecs(await mesRes.json());
     } catch {
       setAnalytics(null);
+    }
+  }
+
+  async function handleUpsertErp(e: React.FormEvent) {
+    e.preventDefault();
+    const qty = Number(newErp.expected_qty);
+    const price = Number(newErp.expected_unit_price);
+    if (!newErp.po_number.trim() || !newErp.sku.trim() || !newErp.supplier.trim() || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price < 0) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/master/erp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          po_number: newErp.po_number.trim(),
+          sku: newErp.sku.trim(),
+          supplier: newErp.supplier.trim(),
+          currency: "USD",
+          expected_qty: qty,
+          expected_unit_price: price,
+          expected_total: Number((qty * price).toFixed(2)),
+          status: "open",
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const listRes = await fetch(`${API_BASE}/api/master/erp`);
+      if (listRes.ok) setErpOrders(await listRes.json());
+      setNewErp({ po_number: "", sku: "", expected_qty: "100", expected_unit_price: "10.00", supplier: "" });
+      pushToast(t.masterSaved, "ok");
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpsertMes(e: React.FormEvent) {
+    e.preventDefault();
+    const specMin = Number(newMes.spec_min);
+    const specMax = Number(newMes.spec_max);
+    const aql = Number(newMes.aql_limit);
+    if (!newMes.part_no.trim() || !newMes.part_name.trim() || !Number.isFinite(specMin) || !Number.isFinite(specMax) || specMax < specMin || !Number.isFinite(aql) || aql <= 0) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/master/mes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          part_no: newMes.part_no.trim(),
+          part_name: newMes.part_name.trim(),
+          supplier: "Manual Registry",
+          spec_min: specMin,
+          spec_max: specMax,
+          unit: "mm",
+          aql_limit: aql,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const listRes = await fetch(`${API_BASE}/api/master/mes`);
+      if (listRes.ok) setMesSpecs(await listRes.json());
+      setNewMes({ part_no: "", part_name: "", spec_min: "10.00", spec_max: "10.50", aql_limit: "0.025" });
+      pushToast(t.masterSaved, "ok");
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -2036,8 +2131,8 @@ export default function App() {
         {/* Ops Analytics & Mock Notification Feed Modal */}
         {showDashboardModal && (
           <div className="modal-backdrop" onClick={() => setShowDashboardModal(false)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="row-between">
+            <div className="modal-card" style={{ width: "min(780px, 94vw)" }} onClick={(e) => e.stopPropagation()}>
+              <div className="row-between" style={{ marginBottom: 12 }}>
                 <h3 style={{ margin: 0, color: "var(--text-strong)" }}>
                   <Activity size={16} style={{ verticalAlign: "middle", marginRight: 7 }} />
                   {t.dashTitle}
@@ -2046,7 +2141,177 @@ export default function App() {
                   {t.close}
                 </button>
               </div>
-              {!analytics ? (
+              <div className="seg-group" style={{ marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={`seg-btn ${dashTab === "stats" ? "active" : ""}`}
+                  onClick={() => setDashTab("stats")}
+                >
+                  {t.dashTabStats}
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${dashTab === "master" ? "active" : ""}`}
+                  onClick={() => setDashTab("master")}
+                >
+                  {t.dashTabMaster}
+                </button>
+              </div>
+              {dashTab === "master" ? (
+                <>
+                  <div className="section-card">
+                    <div className="section-title">
+                      <span>{t.erpRegistry} ({erpOrders.length})</span>
+                    </div>
+                    <div style={{ maxHeight: 170, overflowY: "auto" }}>
+                      <table className="diff-table">
+                        <thead>
+                          <tr>
+                            <th>PO</th>
+                            <th>SKU</th>
+                            <th>{lang === "zh" ? "数量" : "Qty"}</th>
+                            <th>{lang === "zh" ? "单价" : "Price"}</th>
+                            <th>{lang === "zh" ? "总额" : "Total"}</th>
+                            <th>{lang === "zh" ? "供应商" : "Supplier"}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {erpOrders.map((po) => (
+                            <tr key={po.po_number}>
+                              <td className="mono">{po.po_number}</td>
+                              <td className="mono">{po.sku}</td>
+                              <td className="mono">{po.expected_qty}</td>
+                              <td className="mono">{po.expected_unit_price.toFixed(2)}</td>
+                              <td className="mono">{po.expected_total.toFixed(2)}</td>
+                              <td>{po.supplier}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <form className="master-form-grid" onSubmit={handleUpsertErp}>
+                      <input
+                        className="field-input"
+                        placeholder="PO Number"
+                        value={newErp.po_number}
+                        onChange={(e) => setNewErp((s) => ({ ...s, po_number: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        placeholder="SKU"
+                        value={newErp.sku}
+                        onChange={(e) => setNewErp((s) => ({ ...s, sku: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="any"
+                        placeholder="Qty"
+                        value={newErp.expected_qty}
+                        onChange={(e) => setNewErp((s) => ({ ...s, expected_qty: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.01"
+                        placeholder="Unit Price"
+                        value={newErp.expected_unit_price}
+                        onChange={(e) => setNewErp((s) => ({ ...s, expected_unit_price: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        placeholder="Supplier"
+                        value={newErp.supplier}
+                        onChange={(e) => setNewErp((s) => ({ ...s, supplier: e.target.value }))}
+                        required
+                      />
+                      <button type="submit" className="btn btn-primary" disabled={busy}>
+                        {t.addErpBtn}
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="section-card" style={{ marginBottom: 0 }}>
+                    <div className="section-title">
+                      <span>{t.mesRegistry} ({mesSpecs.length})</span>
+                    </div>
+                    <div style={{ maxHeight: 170, overflowY: "auto" }}>
+                      <table className="diff-table">
+                        <thead>
+                          <tr>
+                            <th>{lang === "zh" ? "料号" : "Part No"}</th>
+                            <th>{lang === "zh" ? "名称" : "Name"}</th>
+                            <th>{lang === "zh" ? "公差区间" : "Spec Range"}</th>
+                            <th>AQL</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {mesSpecs.map((sp) => (
+                            <tr key={sp.part_no}>
+                              <td className="mono">{sp.part_no}</td>
+                              <td>{sp.part_name}</td>
+                              <td className="mono">
+                                [{sp.spec_min.toFixed(2)}, {sp.spec_max.toFixed(2)}] {sp.unit}
+                              </td>
+                              <td className="mono">&lt;= {(sp.aql_limit * 100).toFixed(2)}%</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <form className="master-form-grid" onSubmit={handleUpsertMes}>
+                      <input
+                        className="field-input"
+                        placeholder="Part No"
+                        value={newMes.part_no}
+                        onChange={(e) => setNewMes((s) => ({ ...s, part_no: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        placeholder="Part Name"
+                        value={newMes.part_name}
+                        onChange={(e) => setNewMes((s) => ({ ...s, part_name: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.01"
+                        placeholder="Spec Min"
+                        value={newMes.spec_min}
+                        onChange={(e) => setNewMes((s) => ({ ...s, spec_min: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.01"
+                        placeholder="Spec Max"
+                        value={newMes.spec_max}
+                        onChange={(e) => setNewMes((s) => ({ ...s, spec_max: e.target.value }))}
+                        required
+                      />
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.001"
+                        placeholder="AQL (0-1)"
+                        value={newMes.aql_limit}
+                        onChange={(e) => setNewMes((s) => ({ ...s, aql_limit: e.target.value }))}
+                        required
+                      />
+                      <button type="submit" className="btn btn-primary" disabled={busy}>
+                        {t.addMesBtn}
+                      </button>
+                    </form>
+                  </div>
+                </>
+              ) : !analytics ? (
                 <p style={{ color: "var(--text-muted)" }}>Loading...</p>
               ) : (
                 <>

@@ -41,7 +41,7 @@ flowchart LR
    - **极速输入与减负交互**：支持全屏拖拽上传与 **`Ctrl+V` 直接粘贴剪贴板截图**秒起离线 OCR；右侧采用 **`概览与审批 / 字段明细 / 日志 & MCP`** 三标签排布，顶部配备一句话人话版审单结论卡与丝滑 Toast 反馈。
    - **沉浸画布与事件粒子**：文档画布支持滚轮缩放（`60%–240%`）与拖拽平移、点击 BBox 就地弹出毛玻璃编辑浮窗、SSE 5 节点流式光粒爆发及快捷键（`↑`/`↓` 切单、`A` 通过、`R` 驳回、`+`/`-`/`0` 缩放、`?` 查看全部）。
 2. **高仿真单据 + 多模态坐标溯源（Visual BBox Grounding）**
-   - 内置 12 份高仿真单据（10 份 PDF + 2 份含扫描纸张颗粒感的纯图像 PNG），带边框表格、条形码与矢量印章（红章海关出口章 / 蓝章 IQC 质检章）。
+   - 内置 **14 份高仿真单据**（12 份 PDF + 2 份含扫描纸张颗粒感的纯图像 PNG），覆盖单行/多行 SKU 发票与多测点 IQC 质检单，带边框表格、条形码与矢量印章（红章海关出口章 / 蓝章 IQC 质检章）。
    - 三层解析：`PyMuPDF`（电子 PDF）→ `RapidOCR`（PaddleOCR ONNX 离线扫描图）→ 可选 `VLM` 分层兜底；SVG 覆盖层实现发光 BBox 与右侧字段/异常告警双向联动高亮及悬浮标签胶囊。
 3. **ERP/MES 可视化 Diff 对账与公差仪表盘**
    - 右侧直观展示「单据提取值 vs ERP/MES 主数据预期值」逐项 Diff（高亮 `✗ DIFF` 差异行），制造业 IQC 场景自带 **Dimensional Tolerance Gauge 公差仪表盘**（绿色安全区 `[LSL, USL]` + 发光实测指针）。
@@ -49,15 +49,19 @@ flowchart LR
    - **跨境电商多行 SKU 发票**：自动解析 `ITEM-N` 表格行与每行 BBox，逐行核验 `数量 × 单价 = 小计` 与整单汇总，并与 ERP 采购单四维对账。
    - **制造业多测点 IQC 质检单**：自动解析 `CHK-N` 多测点公差矩阵并逐项判定 `[spec_min, spec_max]`、AQL 不良率与 MES 物料主数据。
    - **批量并行上传 + LangGraph Span 耗时瀑布图**：新增 `/api/documents/ingest/batch` 支持多文件并行入库；`日志 & MCP` 标签页内置 **LangSmith 风格耗时瀑布图**，直观展示各 LangGraph 节点起止时间与耗时。
-5. **规则策略热配置 + 模拟 Webhook 告警 + 运营统计看板**
+5. **规则策略热配置 + 模拟 Webhook 告警 + 主数据台账与运营看板**
    - 顶栏 **`策略`** 抽屉支持动态调整置信度拦截阈值、金额容差、自动放行开关与通知渠道（飞书卡片 / 钉钉机器人 / Slack Webhook），并可一键**保存并重跑当前单据**（`POST /api/runs/{id}/revalidate`）。
-   - 顶栏 **`看板`** 弹窗聚合总处理单数、首轮自动放行率、人工拦截率、平均解析耗时、高频异常分布柱状图及模拟 Webhook 推送记录。
-5. **持久化人工审批工作流（Durable HITL & 乐观锁防重）**
+   - 顶栏 **`看板`** 弹窗集成两大视图：
+     - **运营统计**：聚合总处理单数、首轮自动放行率、人工拦截率、平均解析耗时、高频异常分布柱状图及模拟 Webhook 推送记录。
+     - **主数据台账（ERP / MES）**：支持在线查看与动态新增/更新采购单（`POST /api/master/erp`）及物料公差标准（`POST /api/master/mes`，含 `spec_max >= spec_min` 强校验），重跑未登记物料单据即可即时生效。
+6. **持久化人工审批工作流（Durable HITL & 乐观锁防重）**
    - 所有异常或低置信度单据在 SQLite WAL + `BEGIN IMMEDIATE` 事务中持久化挂起（跨进程重启可恢复）。
    - 审核员可在前端修正提取字段并重新触发确定性校验；审批接口强制校验版本号 `version`，杜绝旧页面重复审批与并发竞态。
-6. **标准 MCP Server 集成与量化 Eval Benchmark**
+7. **标准 MCP Server、检索导出、安全加固与量化 Eval Benchmark**
    - 基于 MCP v2 SDK (`MCPServer`) 封装 `erp_get_order`, `erp_sync_invoice`, `mes_get_spec`, `mes_dispatch_iqc` 标准工具，写操作带 `idempotency_key` 幂等保障。
-   - 12 份混合单据 Eval Benchmark（见 `docs/EVAL_REPORT.md`）：Field Exact Match **99.2%**、Anomaly Recall **100.0%**、False Positive Rate **0.0%**、Token 节省 **99.4%**。
+   - **侧栏实时搜索过滤 & 结构化导出**：支持按文件名、ID、状态、异常码与中英文标题实时筛选；一键导出 **JSON** 或带 UTF-8 BOM（兼容 Excel 中文）的 **CSV** 核验报告（`GET /api/runs/{id}/export?format=json|csv`）。
+   - **安全加固**：支持 `DOCFLOW_CORS_ORIGINS` 可配置跨域（避免 `*` 与凭据冲突）、上传文件名清洗与 `UPLOAD_DIR` 路径防穿越校验、以及分页渲染页码边界检查（越界返回 `400` / `404`）。
+   - **14 份混合单据 Eval Benchmark**（见 `docs/EVAL_REPORT.md`）：Field Exact Match **99.32%**、Anomaly Recall **100.0%**、False Positive Rate **0.0%**、Token 节省 **99.5%**，配套 **23 项自动化测试**（`pytest` 全覆盖）。
 
 ## 快速启动
 

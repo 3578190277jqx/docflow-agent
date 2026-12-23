@@ -15,7 +15,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from app.db import ConflictError, Database, NotFoundError
-from app.models import ApprovalRequest, DocumentType, PolicyConfig, WorkflowRun
+from app.models import (
+    ApprovalRequest,
+    DocumentType,
+    ErpOrderUpsert,
+    MesSpecUpsert,
+    PolicyConfig,
+    WorkflowRun,
+)
 from app.parser import render_pdf_page_png
 from app.workflow import DocFlowEngine
 
@@ -255,9 +262,19 @@ def list_erp_orders() -> list[dict]:
     return db.list_erp_orders()
 
 
+@app.post("/api/master/erp")
+def upsert_erp_order(order: ErpOrderUpsert) -> dict:
+    return db.upsert_erp_order(order)
+
+
 @app.get("/api/master/mes")
 def list_mes_specs() -> list[dict]:
     return db.list_mes_specs()
+
+
+@app.post("/api/master/mes")
+def upsert_mes_spec(spec: MesSpecUpsert) -> dict:
+    return db.upsert_mes_spec(spec)
 
 
 @app.get("/api/runs", response_model=list[WorkflowRun])

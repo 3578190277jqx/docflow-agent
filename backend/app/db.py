@@ -9,9 +9,11 @@ from typing import Any, Iterator
 from app.models import (
     AuditEvent,
     DocumentType,
+    ErpOrderUpsert,
     ExtractedField,
     LineItem,
     McpCallRecord,
+    MesSpecUpsert,
     NotificationRecord,
     ParseMetadata,
     PolicyConfig,
@@ -543,6 +545,66 @@ class Database:
             return [dict(r) for r in rows]
         finally:
             conn.close()
+
+    def upsert_erp_order(self, order: ErpOrderUpsert) -> dict[str, Any]:
+        data = {
+            "po_number": order.po_number.strip(),
+            "supplier": order.supplier.strip(),
+            "currency": order.currency.strip().upper(),
+            "sku": order.sku.strip(),
+            "expected_qty": order.expected_qty,
+            "expected_unit_price": order.expected_unit_price,
+            "expected_total": order.expected_total,
+            "status": order.status.strip() or "open",
+        }
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO erp_orders
+                (po_number, supplier, currency, sku, expected_qty, expected_unit_price, expected_total, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    data["po_number"],
+                    data["supplier"],
+                    data["currency"],
+                    data["sku"],
+                    data["expected_qty"],
+                    data["expected_unit_price"],
+                    data["expected_total"],
+                    data["status"],
+                ),
+            )
+        return data
+
+    def upsert_mes_spec(self, spec: MesSpecUpsert) -> dict[str, Any]:
+        data = {
+            "part_no": spec.part_no.strip(),
+            "part_name": spec.part_name.strip(),
+            "supplier": spec.supplier.strip(),
+            "spec_min": spec.spec_min,
+            "spec_max": spec.spec_max,
+            "unit": spec.unit.strip() or "mm",
+            "aql_limit": spec.aql_limit,
+        }
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO mes_specs
+                (part_no, part_name, supplier, spec_min, spec_max, unit, aql_limit)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    data["part_no"],
+                    data["part_name"],
+                    data["supplier"],
+                    data["spec_min"],
+                    data["spec_max"],
+                    data["unit"],
+                    data["aql_limit"],
+                ),
+            )
+        return data
 
     def reset_runs(self) -> int:
         with self.transaction() as conn:

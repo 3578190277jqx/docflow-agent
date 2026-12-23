@@ -501,5 +501,76 @@ def test_upload_filename_sanitization_and_page_bounds(tmp_path: Path) -> None:
     assert client.get(f"/api/runs/{run_id}/pages/99").status_code == 404
 
 
+def test_master_data_upsert_and_revalidate_unregistered_part(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+
+    # 1. Ingest unregistered part fixture -> MES_SPEC_NOT_FOUND
+    ingest = client.post("/api/fixtures/mfg_iqc_unknown_part_04/ingest")
+    assert ingest.status_code == 200
+    run = ingest.json()
+    run_id = run["run_id"]
+    assert run["status"] == "awaiting_approval"
+    assert any(i["code"] == "MES_SPEC_NOT_FOUND" for i in run["issues"])
+    measured = next(float(f["value"]) for f in run["fields"] if f["key"] == "measured_value")
+
+    # 2. Invalid spec range (spec_max < spec_min) must return 422
+    bad_spec = client.post(
+        "/api/master/mes",
+        json={
+            "part_no": "PN-MOTOR-999",
+            "part_name": "Servo Motor 999",
+            "supplier": "Demo Works",
+            "spec_min": 50.0,
+            "spec_max": 40.0,
+            "unit": "mm",
+            "aql_limit": 0.05,
+        },
+    )
+    assert bad_spec.status_code == 422
+
+    # 3. Register PN-MOTOR-999 covering measured value
+    ok_spec = client.post(
+        "/api/master/mes",
+        json={
+            "part_no": "PN-MOTOR-999",
+            "part_name": "Servo Motor 999",
+            "supplier": "Demo Works",
+            "spec_min": round(measured - 0.5, 2),
+            "spec_max": round(measured + 0.5, 2),
+            "unit": "mm",
+            "aql_limit": 0.05,
+        },
+    )
+    assert ok_spec.status_code == 200
+    assert ok_spec.json()["part_no"] == "PN-MOTOR-999"
+
+    # 4. Revalidate -> auto-dispatches with updated master_snapshot
+    reval = client.post(f"/api/runs/{run_id}/revalidate")
+    assert reval.status_code == 200
+    updated = reval.json()
+    assert updated["status"] == "dispatched"
+    assert updated["issues"] == []
+    assert updated["master_snapshot"]["part_no"] == "PN-MOTOR-999"
+
+    # 5. ERP PO upsert appears in list endpoint
+    erp_res = client.post(
+        "/api/master/erp",
+        json={
+            "po_number": "PO-2026-9999",
+            "supplier": "Test Supplier Ltd.",
+            "currency": "usd",
+            "sku": "SKU-TEST-99",
+            "expected_qty": 100,
+            "expected_unit_price": 12.5,
+            "expected_total": 1250.0,
+            "status": "open",
+        },
+    )
+    assert erp_res.status_code == 200
+    assert erp_res.json()["currency"] == "USD"
+    all_erp = client.get("/api/master/erp").json()
+    assert any(po["po_number"] == "PO-2026-9999" for po in all_erp)
+
+
 
 

@@ -1357,3 +1357,15 @@ table.eval-table th { color: var(--text-muted); font-size: 11px; }
   text-align: right;
   color: var(--text-muted);
 }
+
+.master-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.master-form-grid .field-input {
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
