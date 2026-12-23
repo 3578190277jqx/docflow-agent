@@ -41,6 +41,8 @@ class DocFlowState(TypedDict, total=False):
     filename: str
     doc_type_hint: DocumentType | None
     auto_dispatch_clean: bool
+    confidence_threshold: float
+    price_tolerance: float
     t0: float
     pacing_delay_s: float
     size_kb: float
@@ -189,6 +191,8 @@ def build_docflow_graph(
             state["fields"],
             state.get("external_record"),
             line_items=line_items,
+            confidence_threshold=state.get("confidence_threshold", 0.85),
+            price_tolerance=state.get("price_tolerance", 0.01),
         )
         val_ms = round((time.perf_counter() - ts) * 1000, 2)
         has_blocking = any(i.severity in (Severity.ERROR, Severity.WARNING) for i in issues)

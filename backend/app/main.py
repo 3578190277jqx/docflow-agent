@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from app.db import ConflictError, Database, NotFoundError
-from app.models import ApprovalRequest, DocumentType, WorkflowRun
+from app.models import ApprovalRequest, DocumentType, PolicyConfig, WorkflowRun
 from app.parser import render_pdf_page_png
 from app.workflow import DocFlowEngine
 
@@ -276,3 +276,33 @@ def get_latest_eval() -> dict:
     if not EVAL_REPORT_PATH.exists():
         return {"available": False, "message": "Run evals/run_eval.py to generate benchmark."}
     return {"available": True, **json.loads(EVAL_REPORT_PATH.read_text(encoding="utf-8"))}
+
+
+@app.get("/api/policy", response_model=PolicyConfig)
+def get_policy() -> PolicyConfig:
+    return db.get_policy()
+
+
+@app.put("/api/policy", response_model=PolicyConfig)
+def update_policy(policy: PolicyConfig) -> PolicyConfig:
+    return db.save_policy(policy)
+
+
+@app.post("/api/runs/{run_id}/revalidate", response_model=WorkflowRun)
+def revalidate_run(run_id: str) -> WorkflowRun:
+    try:
+        return engine.revalidate_run(run_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/notifications")
+def list_notifications(limit: int = 30) -> list[dict]:
+    return [n.model_dump() for n in db.list_notifications(limit=limit)]
+
+
+@app.get("/api/analytics/summary")
+def get_analytics_summary() -> dict:
+    return db.get_analytics_summary()

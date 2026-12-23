@@ -143,5 +143,25 @@ class ApprovalRequest(BaseModel):
     field_overrides: dict[str, str] = Field(default_factory=dict)
 
 
+class PolicyConfig(BaseModel):
+    confidence_threshold: float = Field(default=0.85, ge=0.5, le=0.99)
+    price_tolerance: float = Field(default=0.01, ge=0.0, le=5.0)
+    auto_dispatch_clean: bool = True
+    webhook_channel: str = Field(default="feishu", pattern="^(feishu|dingtalk|slack)$")
+    notify_on_hitl: bool = True
+
+
+class NotificationRecord(BaseModel):
+    id: str
+    run_id: str
+    channel: str
+    title: str
+    summary: str
+    severity: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    status: str = "delivered_mock"
+    created_at: str
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()

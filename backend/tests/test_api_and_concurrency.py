@@ -372,4 +372,79 @@ def test_batch_parallel_upload_ingests_multiple_documents(tmp_path: Path) -> Non
     assert {r["status"] for r in body["runs"]} == {"dispatched", "awaiting_approval"}
 
 
+def test_policy_hot_config_and_revalidate_run(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+
+    # CB-05 has blurry HS code (conf 0.68 < default 0.85) -> awaiting_approval
+    ingest = client.post("/api/fixtures/cb_inv_blur_conf_05/ingest")
+    assert ingest.status_code == 200
+    run = ingest.json()
+    assert run["status"] == "awaiting_approval"
+    assert any(i["code"] == "LOW_CONFIDENCE" for i in run["issues"])
+
+    # Lower confidence threshold to 0.60 via policy hot-config
+    put_res = client.put(
+        "/api/policy",
+        json={
+            "confidence_threshold": 0.60,
+            "price_tolerance": 0.01,
+            "auto_dispatch_clean": True,
+            "webhook_channel": "feishu",
+            "notify_on_hitl": True,
+        },
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["confidence_threshold"] == 0.60
+
+    # Revalidate run under new policy -> clears LOW_CONFIDENCE & auto-dispatches
+    reval = client.post(f"/api/runs/{run['run_id']}/revalidate")
+    assert reval.status_code == 200
+    updated = reval.json()
+    assert updated["status"] == "dispatched"
+    assert updated["issues"] == []
+    assert updated["version"] == 2
+
+
+def test_notifications_recorded_on_hitl_and_approval(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+    client.put(
+        "/api/policy",
+        json={
+            "confidence_threshold": 0.85,
+            "price_tolerance": 0.01,
+            "auto_dispatch_clean": True,
+            "webhook_channel": "dingtalk",
+            "notify_on_hitl": True,
+        },
+    )
+    ingest = client.post("/api/fixtures/mfg_iqc_tolerance_02/ingest")
+    run = ingest.json()
+    assert run["status"] == "awaiting_approval"
+
+    rev = client.post(
+        f"/api/runs/{run['run_id']}/review",
+        json={"decision": "reject", "version": 1, "comment": "Hold lot"},
+    )
+    assert rev.status_code == 200
+
+    notifs = client.get("/api/notifications").json()
+    assert len(notifs) == 2
+    assert all(n["channel"] == "dingtalk" and n["status"] == "delivered_mock" for n in notifs)
+
+
+def test_analytics_summary_aggregates_runs_and_issue_breakdown(tmp_path: Path) -> None:
+    client = _setup_isolated_app(tmp_path)
+    client.post("/api/fixtures/cb_inv_clean_01/ingest")
+    client.post("/api/fixtures/cb_inv_qty_mismatch_04/ingest")
+
+    summary = client.get("/api/analytics/summary").json()
+    assert summary["total_runs"] == 2
+    assert summary["auto_pass_rate"] == 0.5
+    assert summary["hitl_rate"] == 0.5
+    assert summary["avg_parse_ms"] >= 0.0
+    assert any(item["code"] == "ERP_QTY_MISMATCH" for item in summary["issue_breakdown"])
+    assert len(summary["recent_notifications"]) == 1
+
+
+
 

@@ -23,6 +23,8 @@ def validate_document(
     fields: list[ExtractedField],
     external_record: dict[str, Any] | None,
     line_items: list[LineItem] | None = None,
+    confidence_threshold: float = CONFIDENCE_THRESHOLD,
+    price_tolerance: float = 0.01,
 ) -> list[ValidationIssue]:
     fmap = {f.key: f for f in fields}
     issues: list[ValidationIssue] = []
@@ -46,20 +48,24 @@ def validate_document(
                     actual="<empty>",
                 )
             )
-        elif f.confidence < CONFIDENCE_THRESHOLD and f.source != "human_override":
+        elif f.confidence < confidence_threshold and f.source != "human_override":
             issues.append(
                 ValidationIssue(
                     code="LOW_CONFIDENCE",
                     severity=Severity.WARNING,
-                    message=f"Field '{f.label}' has low extraction confidence ({f.confidence:.2f} < {CONFIDENCE_THRESHOLD:.2f}). Human verification required.",
+                    message=f"Field '{f.label}' has low extraction confidence ({f.confidence:.2f} < {confidence_threshold:.2f}). Human verification required.",
                     field_keys=[f.key],
-                    expected=f">= {CONFIDENCE_THRESHOLD:.2f}",
+                    expected=f">= {confidence_threshold:.2f}",
                     actual=f"{f.confidence:.2f}",
                 )
             )
 
     if doc_type == DocumentType.CROSSBORDER_INVOICE:
-        issues.extend(_validate_crossborder_invoice(fmap, external_record, line_items or []))
+        issues.extend(
+            _validate_crossborder_invoice(
+                fmap, external_record, line_items or [], price_tolerance=price_tolerance
+            )
+        )
     else:
         issues.extend(_validate_manufacturing_iqc(fmap, external_record, line_items or []))
 
@@ -70,6 +76,7 @@ def _validate_crossborder_invoice(
     fmap: dict[str, ExtractedField],
     erp_order: dict[str, Any] | None,
     line_items: list[LineItem],
+    price_tolerance: float = 0.01,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
 
@@ -88,7 +95,7 @@ def _validate_crossborder_invoice(
         for item in line_items:
             row_expected = round(item.quantity * item.unit_price, 2)
             computed_sum += row_expected
-            if abs(row_expected - item.line_total) > 0.01:
+            if abs(row_expected - item.line_total) > price_tolerance:
                 item.status = "error"
                 item.note = f"Expected {row_expected:.2f}, got {item.line_total:.2f}"
                 issues.append(
@@ -105,7 +112,7 @@ def _validate_crossborder_invoice(
                         actual=f"{item.line_total:.2f}",
                     )
                 )
-        if total_amount is not None and abs(round(computed_sum, 2) - total_amount) > 0.01:
+        if total_amount is not None and abs(round(computed_sum, 2) - total_amount) > price_tolerance:
             issues.append(
                 ValidationIssue(
                     code="LINE_SUM_MISMATCH",
@@ -121,7 +128,7 @@ def _validate_crossborder_invoice(
             )
     elif not is_multi_sku and qty is not None and unit_price is not None and total_amount is not None:
         computed = round(qty * unit_price, 2)
-        if abs(computed - total_amount) > 0.01:
+        if abs(computed - total_amount) > price_tolerance:
             issues.append(
                 ValidationIssue(
                     code="ARITHMETIC_MISMATCH",
@@ -203,7 +210,7 @@ def _validate_crossborder_invoice(
             if (
                 not is_multi_sku
                 and unit_price is not None
-                and abs(unit_price - float(erp_order["expected_unit_price"])) > 0.01
+                and abs(unit_price - float(erp_order["expected_unit_price"])) > price_tolerance
             ):
                 issues.append(
                     ValidationIssue(

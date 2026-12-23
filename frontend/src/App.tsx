@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
+  Bell,
   CheckCircle2,
   ClipboardCheck,
   Cpu,
@@ -16,6 +18,7 @@ import {
   Play,
   RotateCcw,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Terminal,
@@ -39,10 +42,12 @@ import {
   type ThemeMode,
 } from "./i18n";
 import type {
+  AnalyticsSummary,
   DocumentType,
   EvalReport,
   FixtureItem,
   PipelineStage,
+  PolicyConfig,
   StageState,
   TerminalEntry,
   WorkflowRun,
@@ -191,6 +196,16 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showEvalModal, setShowEvalModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showPolicyDrawer, setShowPolicyDrawer] = useState(false);
+  const [showDashboardModal, setShowDashboardModal] = useState(false);
+  const [policy, setPolicy] = useState<PolicyConfig>({
+    confidence_threshold: 0.85,
+    price_tolerance: 0.01,
+    auto_dispatch_clean: true,
+    webhook_channel: "feishu",
+    notify_on_hitl: true,
+  });
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
 
   const t = UI[lang];
@@ -438,12 +453,16 @@ export default function App() {
         if (e.key === "Escape") {
           setShowEvalModal(false);
           setShowShortcutsModal(false);
+          setShowPolicyDrawer(false);
+          setShowDashboardModal(false);
         }
         return;
       }
       if (e.key === "Escape") {
         setShowEvalModal(false);
         setShowShortcutsModal(false);
+        setShowPolicyDrawer(false);
+        setShowDashboardModal(false);
       } else if (e.key === "?") {
         setShowShortcutsModal((v) => !v);
       } else if (e.key === "+" || e.key === "=") {
@@ -732,6 +751,65 @@ export default function App() {
     }
   }
 
+  async function openPolicyDrawer() {
+    setShowPolicyDrawer(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/policy`);
+      if (res.ok) setPolicy(await res.json());
+    } catch {
+      // keep local policy defaults
+    }
+  }
+
+  async function savePolicy(rerunCurrent: boolean) {
+    setBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/policy`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(policy),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const saved: PolicyConfig = await res.json();
+      setPolicy(saved);
+
+      if (rerunCurrent && selectedRun) {
+        const rr = await fetch(`${API_BASE}/api/runs/${selectedRun.run_id}/revalidate`, {
+          method: "POST",
+        });
+        if (!rr.ok) throw new Error(await rr.text());
+        const refreshed: WorkflowRun = await rr.json();
+        setRuns((prev) => prev.map((r) => (r.run_id === refreshed.run_id ? refreshed : r)));
+        setPipeline(pipelineFromRun(refreshed, lang));
+        pushToast(
+          lang === "zh"
+            ? `策略已生效并重跑：${localizeStatus(refreshed.status, lang)}`
+            : `Policy applied & revalidated: ${refreshed.status}`,
+          refreshed.status === "awaiting_approval" ? "warn" : "ok"
+        );
+        pushLog("SYSTEM", `Policy revalidated ${refreshed.run_id} -> ${refreshed.status} (v${refreshed.version})`);
+      } else {
+        pushToast(lang === "zh" ? "策略配置已保存" : "Policy saved", "ok");
+      }
+      setShowPolicyDrawer(false);
+    } catch (err) {
+      setErrorMsg(String(err));
+      pushToast(lang === "zh" ? "保存策略失败" : "Failed to save policy", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openDashboardModal() {
+    setShowDashboardModal(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/analytics/summary`);
+      if (res.ok) setAnalytics(await res.json());
+    } catch {
+      setAnalytics(null);
+    }
+  }
+
   const diffRows = useMemo(() => {
     if (!selectedRun || !activeMaster) return [];
     const ms = activeMaster;
@@ -948,6 +1026,14 @@ export default function App() {
               <Upload size={13} /> {t.upload}
             </button>
 
+            <button className="btn" onClick={openPolicyDrawer} title={t.policyTitle}>
+              <SlidersHorizontal size={13} /> {t.policy}
+            </button>
+
+            <button className="btn" onClick={openDashboardModal} title={t.dashTitle}>
+              <Activity size={13} /> {t.dashboard}
+            </button>
+
             <button className="btn" onClick={openEvalModal}>
               <BarChart3 size={13} /> {t.eval}
             </button>
@@ -1061,7 +1147,7 @@ export default function App() {
                       </strong>
                       <Play size={12} color="var(--accent)" />
                     </div>
-                    <div style={{ color: "var(--text-muted)", fontSize: 11, marginTop: 3 }}>
+                    <div className="fixture-desc" title={loc.description}>
                       {loc.description}
                     </div>
                     <div className="row-between" style={{ marginTop: 7 }}>
@@ -1749,6 +1835,231 @@ export default function App() {
                       ))}
                     </tbody>
                   </table>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Policy Hot-Config Slide-Over Drawer */}
+        {showPolicyDrawer && (
+          <div className="drawer-backdrop" onClick={() => setShowPolicyDrawer(false)}>
+            <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+              <div className="row-between">
+                <h3 style={{ margin: 0, color: "var(--text-strong)" }}>
+                  <SlidersHorizontal size={15} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                  {t.policyTitle}
+                </h3>
+                <button className="btn" onClick={() => setShowPolicyDrawer(false)}>
+                  {t.close}
+                </button>
+              </div>
+
+              <div className="policy-group">
+                <div className="policy-label">
+                  <span>{t.policyConfLabel}</span>
+                  <span className="mono" style={{ color: "var(--accent-text)" }}>
+                    {(policy.confidence_threshold * 100).toFixed(0)}%
+                  </span>
+                </div>
+                <input
+                  className="policy-range"
+                  type="range"
+                  min={0.5}
+                  max={0.99}
+                  step={0.01}
+                  value={policy.confidence_threshold}
+                  onChange={(e) =>
+                    setPolicy((p) => ({ ...p, confidence_threshold: Number(e.target.value) }))
+                  }
+                />
+              </div>
+
+              <div className="policy-group">
+                <div className="policy-label">
+                  <span>{t.policyTolLabel}</span>
+                  <span className="mono" style={{ color: "var(--accent-text)" }}>
+                    ±{policy.price_tolerance.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  className="policy-range"
+                  type="range"
+                  min={0}
+                  max={5}
+                  step={0.01}
+                  value={policy.price_tolerance}
+                  onChange={(e) =>
+                    setPolicy((p) => ({ ...p, price_tolerance: Number(e.target.value) }))
+                  }
+                />
+              </div>
+
+              <div className="policy-group">
+                <label className="row-between" style={{ cursor: "pointer", fontSize: 12.5 }}>
+                  <span>{t.policyAutoDispatch}</span>
+                  <input
+                    type="checkbox"
+                    checked={policy.auto_dispatch_clean}
+                    onChange={(e) =>
+                      setPolicy((p) => ({ ...p, auto_dispatch_clean: e.target.checked }))
+                    }
+                  />
+                </label>
+                <label
+                  className="row-between"
+                  style={{ cursor: "pointer", fontSize: 12.5, marginTop: 10 }}
+                >
+                  <span>{t.policyNotifyHitl}</span>
+                  <input
+                    type="checkbox"
+                    checked={policy.notify_on_hitl}
+                    onChange={(e) =>
+                      setPolicy((p) => ({ ...p, notify_on_hitl: e.target.checked }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="policy-group">
+                <div className="policy-label">
+                  <span>
+                    <Bell size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                    {t.policyChannel}
+                  </span>
+                </div>
+                <div className="seg-group" style={{ width: "100%" }}>
+                  {(["feishu", "dingtalk", "slack"] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      className={`seg-btn ${policy.webhook_channel === ch ? "active" : ""}`}
+                      style={{ flex: 1 }}
+                      onClick={() => setPolicy((p) => ({ ...p, webhook_channel: ch }))}
+                    >
+                      {ch === "feishu" ? t.chFeishu : ch === "dingtalk" ? t.chDingtalk : t.chSlack}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: "auto" }}>
+                <button
+                  className="btn btn-primary"
+                  style={{ justifyContent: "center", padding: "9px 12px" }}
+                  disabled={busy || !selectedRun}
+                  onClick={() => savePolicy(true)}
+                >
+                  {t.policySaveRerun}
+                </button>
+                <button
+                  className="btn"
+                  style={{ justifyContent: "center", padding: "8px 12px" }}
+                  disabled={busy}
+                  onClick={() => savePolicy(false)}
+                >
+                  {t.policySave}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Ops Analytics & Mock Notification Feed Modal */}
+        {showDashboardModal && (
+          <div className="modal-backdrop" onClick={() => setShowDashboardModal(false)}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="row-between">
+                <h3 style={{ margin: 0, color: "var(--text-strong)" }}>
+                  <Activity size={16} style={{ verticalAlign: "middle", marginRight: 7 }} />
+                  {t.dashTitle}
+                </h3>
+                <button className="btn" onClick={() => setShowDashboardModal(false)}>
+                  {t.close}
+                </button>
+              </div>
+              {!analytics ? (
+                <p style={{ color: "var(--text-muted)" }}>Loading...</p>
+              ) : (
+                <>
+                  <div className="kpi-grid">
+                    <div className="kpi-box">
+                      <div className="kpi-val">{analytics.total_runs}</div>
+                      <div className="kpi-label">{t.dashTotal}</div>
+                    </div>
+                    <div className="kpi-box">
+                      <div className="kpi-val" style={{ color: "var(--ok-text)" }}>
+                        {(analytics.auto_pass_rate * 100).toFixed(1)}%
+                      </div>
+                      <div className="kpi-label">{t.dashAutoRate}</div>
+                    </div>
+                    <div className="kpi-box">
+                      <div className="kpi-val" style={{ color: "var(--warn-text)" }}>
+                        {(analytics.hitl_rate * 100).toFixed(1)}%
+                      </div>
+                      <div className="kpi-label">{t.dashHitlRate}</div>
+                    </div>
+                    <div className="kpi-box">
+                      <div className="kpi-val">{analytics.avg_parse_ms} ms</div>
+                      <div className="kpi-label">{t.dashAvgMs}</div>
+                    </div>
+                  </div>
+
+                  <div className="section-card">
+                    <div className="section-title">
+                      <span>{t.dashIssues}</span>
+                    </div>
+                    {analytics.issue_breakdown.length === 0 ? (
+                      <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t.dashNoIssues}</div>
+                    ) : (
+                      (() => {
+                        const maxC = Math.max(1, ...analytics.issue_breakdown.map((x) => x.count));
+                        return analytics.issue_breakdown.map((row) => (
+                          <div key={row.code} className="bar-chart-row">
+                            <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                              {row.code}
+                            </span>
+                            <div className="bar-chart-track">
+                              <div
+                                className="bar-chart-fill"
+                                style={{ width: `${Math.max(8, (row.count / maxC) * 100)}%` }}
+                              />
+                            </div>
+                            <span className="mono" style={{ textAlign: "right", fontWeight: 700 }}>
+                              {row.count}
+                            </span>
+                          </div>
+                        ));
+                      })()
+                    )}
+                  </div>
+
+                  <div className="section-card" style={{ marginBottom: 0 }}>
+                    <div className="section-title">
+                      <span>
+                        <Bell size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+                        {t.dashNotifs} ({analytics.recent_notifications.length})
+                      </span>
+                    </div>
+                    {analytics.recent_notifications.length === 0 ? (
+                      <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t.dashNoNotifs}</div>
+                    ) : (
+                      <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                        {analytics.recent_notifications.map((n) => (
+                          <div key={n.id} className={`notif-item ${n.severity}`}>
+                            <div className="row-between">
+                              <strong style={{ fontSize: 12, color: "var(--text-strong)" }}>
+                                {n.title}
+                              </strong>
+                              <span className="badge badge-cyan">{n.channel}</span>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                              {n.summary}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </div>

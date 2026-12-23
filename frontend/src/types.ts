@@ -137,6 +137,37 @@ export interface FixtureItem {
   description: string;
 }
 
+export interface PolicyConfig {
+  confidence_threshold: number;
+  price_tolerance: number;
+  auto_dispatch_clean: boolean;
+  webhook_channel: "feishu" | "dingtalk" | "slack";
+  notify_on_hitl: boolean;
+}
+
+export interface NotificationRecord {
+  id: string;
+  run_id: string;
+  channel: string;
+  title: string;
+  summary: string;
+  severity: string;
+  payload: Record<string, unknown>;
+  status: string;
+  created_at: string;
+}
+
+export interface AnalyticsSummary {
+  total_runs: number;
+  auto_pass_rate: number;
+  hitl_rate: number;
+  rejected_count: number;
+  avg_parse_ms: number;
+  avg_tokens: number;
+  issue_breakdown: Array<{ code: string; count: number }>;
+  recent_notifications: NotificationRecord[];
+}
+
 export interface EvalReport {
   available: boolean;
   total_documents?: number;

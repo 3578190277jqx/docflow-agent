@@ -12,7 +12,9 @@ from app.models import (
     ExtractedField,
     LineItem,
     McpCallRecord,
+    NotificationRecord,
     ParseMetadata,
+    PolicyConfig,
     SpanRecord,
     ValidationIssue,
     WorkflowRun,
@@ -104,6 +106,24 @@ CREATE TABLE IF NOT EXISTS external_dispatches (
     reference_no TEXT NOT NULL,
     action TEXT NOT NULL,
     payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_policy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    policy_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 """
@@ -530,5 +550,110 @@ class Database:
             conn.execute("DELETE FROM audit_events")
             conn.execute("DELETE FROM mcp_calls")
             conn.execute("DELETE FROM external_dispatches")
+            conn.execute("DELETE FROM notifications")
             conn.execute("DELETE FROM workflow_runs")
             return int(count)
+
+    def get_policy(self) -> PolicyConfig:
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT policy_json FROM app_policy WHERE id = 1").fetchone()
+            if not row:
+                return PolicyConfig()
+            return PolicyConfig(**json.loads(row["policy_json"]))
+        finally:
+            conn.close()
+
+    def save_policy(self, policy: PolicyConfig) -> PolicyConfig:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_policy (id, policy_json, updated_at)
+                VALUES (1, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    policy_json = excluded.policy_json,
+                    updated_at = excluded.updated_at
+                """,
+                (json.dumps(policy.model_dump(), ensure_ascii=False), now),
+            )
+        return policy
+
+    def add_notification(self, rec: NotificationRecord) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO notifications
+                (id, run_id, channel, title, summary, severity, payload_json, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rec.id,
+                    rec.run_id,
+                    rec.channel,
+                    rec.title,
+                    rec.summary,
+                    rec.severity,
+                    json.dumps(rec.payload, ensure_ascii=False),
+                    rec.status,
+                    rec.created_at,
+                ),
+            )
+
+    def list_notifications(self, limit: int = 30) -> list[NotificationRecord]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [
+                NotificationRecord(
+                    id=r["id"],
+                    run_id=r["run_id"],
+                    channel=r["channel"],
+                    title=r["title"],
+                    summary=r["summary"],
+                    severity=r["severity"],
+                    payload=json.loads(r["payload_json"]),
+                    status=r["status"],
+                    created_at=r["created_at"],
+                )
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def get_analytics_summary(self) -> dict[str, Any]:
+        runs = self.list_runs()
+        total = len(runs)
+        auto_passed = sum(
+            1 for r in runs if r.status in (WorkflowStatus.DISPATCHED, WorkflowStatus.AUTO_APPROVED) and r.version == 1
+        )
+        awaiting = sum(1 for r in runs if r.status == WorkflowStatus.AWAITING_APPROVAL)
+        rejected = sum(1 for r in runs if r.status == WorkflowStatus.REJECTED)
+        avg_parse_ms = round(
+            sum(r.parse_meta.parse_latency_ms for r in runs) / total, 2
+        ) if total else 0.0
+        avg_tokens = round(
+            sum(r.parse_meta.estimated_tokens for r in runs) / total, 1
+        ) if total else 0.0
+
+        counts: dict[str, int] = {}
+        for r in runs:
+            for issue in r.issues:
+                counts[issue.code] = counts.get(issue.code, 0) + 1
+        breakdown = [
+            {"code": code, "count": cnt}
+            for code, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        recent_notifications = [n.model_dump() for n in self.list_notifications(limit=20)]
+        return {
+            "total_runs": total,
+            "auto_pass_rate": round(auto_passed / total, 4) if total else 0.0,
+            "hitl_rate": round(awaiting / total, 4) if total else 0.0,
+            "rejected_count": rejected,
+            "avg_parse_ms": avg_parse_ms,
+            "avg_tokens": avg_tokens,
+            "issue_breakdown": breakdown,
+            "recent_notifications": recent_notifications,
+        }

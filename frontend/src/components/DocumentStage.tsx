@@ -155,6 +155,7 @@ export function DocumentStage({
         return {
           top: `${topPct}%`,
           left: placeLeft ? `${Math.max(2, b.x0 * 100 - 44)}%` : `${Math.min(54, leftPct)}%`,
+          transformOrigin: placeLeft ? "right center" : "left center",
         };
       })()
     : {};
