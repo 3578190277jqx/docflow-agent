@@ -6,6 +6,7 @@ import {
   Bell,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Cpu,
   Database as DbIcon,
   Download,
@@ -420,6 +421,7 @@ export default function App() {
       setFieldEdits(nextEdits);
       setCurrentPage(1);
       setHighlightedKeys([]);
+      setActiveIssueIdx(0);
       setReviewComment("");
       if (!isStreaming) setPipeline(pipelineFromRun(selectedRun, lang));
     }
@@ -614,6 +616,30 @@ export default function App() {
     link.click();
     link.remove();
     pushToast(t.exportDone, "ok");
+  }
+
+  async function handleCopyMarkdown() {
+    if (!selectedRun) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/runs/${selectedRun.run_id}/export?format=md`);
+      if (!res.ok) throw new Error(await res.text());
+      const md = await res.text();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(md);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = md;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      pushToast(t.copiedMd, "ok");
+    } catch (err) {
+      pushToast(String(err), "err");
+    }
   }
 
   function focusFields(keys: string[]) {
@@ -1597,6 +1623,13 @@ export default function App() {
                           onClick={() => handleExport("md")}
                         >
                           <Download size={12} /> {t.exportMd}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={handleCopyMarkdown}
+                        >
+                          <Copy size={12} /> {t.copyMd}
                         </button>
                       </div>
 
