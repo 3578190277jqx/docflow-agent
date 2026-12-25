@@ -1,9 +1,20 @@
 {
   "total_documents": 14,
+  "formats": {
+    "PDF": 12,
+    "PNG": 2
+  },
+  "scenarios": {
+    "crossborder_invoice": 7,
+    "manufacturing_iqc": 7
+  },
+  "total_fields": 147,
+  "matched_fields": 146,
+  "token_usage_is_estimated": true,
   "field_exact_match": 0.9932,
   "anomaly_recall": 1.0,
   "false_positive_rate": 0.0,
-  "p95_latency_ms": 3190.41,
+  "p95_latency_ms": 2935.35,
   "tiered_avg_tokens": 12.9,
   "full_vlm_baseline_tokens": 2400,
   "token_savings_pct": 99.5,
@@ -17,120 +28,131 @@
     {
       "id": "cb_inv_clean_01",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 55.13,
+      "latency_ms": 48.69,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_math_err_02",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "ARITHMETIC_MISMATCH"
       ],
-      "latency_ms": 13.55,
+      "latency_ms": 20.4,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_weight_inv_03",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "WEIGHT_INVERSION"
       ],
-      "latency_ms": 12.9,
+      "latency_ms": 19.84,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_qty_mismatch_04",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "ERP_QTY_MISMATCH"
       ],
-      "latency_ms": 12.45,
+      "latency_ms": 18.18,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_blur_conf_05",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "LOW_CONFIDENCE"
       ],
-      "latency_ms": 12.09,
+      "latency_ms": 18.7,
       "estimated_tokens": 180
     },
     {
       "id": "mfg_iqc_clean_01",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 26.23,
+      "latency_ms": 18.66,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_tolerance_02",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 13.46,
+      "latency_ms": 17.77,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_aql_fail_03",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "AQL_EXCEEDED"
       ],
-      "latency_ms": 13.88,
+      "latency_ms": 18.07,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_unknown_part_04",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "MES_SPEC_NOT_FOUND"
       ],
-      "latency_ms": 12.74,
+      "latency_ms": 18.81,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_clean_05",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 17.05,
+      "latency_ms": 19.37,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_multiline_07",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
@@ -138,41 +160,46 @@
         "LINE_ARITHMETIC_MISMATCH",
         "LINE_SUM_MISMATCH"
       ],
-      "latency_ms": 12.52,
+      "latency_ms": 19.53,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_multiline_07",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "CHECKPOINT_OUT_OF_SPEC"
       ],
-      "latency_ms": 13.3,
+      "latency_ms": 18.85,
       "estimated_tokens": 0
     },
     {
       "id": "cb_inv_scan_ocr_06",
       "doc_type": "crossborder_invoice",
+      "mismatched_fields": [
+        "incoterms"
+      ],
       "field_accuracy": 0.9167,
       "expected_anomaly": false,
       "detected_anomaly": false,
       "issue_codes": [],
-      "latency_ms": 3190.41,
+      "latency_ms": 2935.35,
       "estimated_tokens": 0
     },
     {
       "id": "mfg_iqc_scan_ocr_06",
       "doc_type": "manufacturing_iqc",
+      "mismatched_fields": [],
       "field_accuracy": 1.0,
       "expected_anomaly": true,
       "detected_anomaly": true,
       "issue_codes": [
         "TOLERANCE_OUT_OF_SPEC"
       ],
-      "latency_ms": 2151.14,
+      "latency_ms": 1890.44,
       "estimated_tokens": 0
     }
   ]
